@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مساعد يوتيوب الذكي</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="header">
+    <h1>مساعد يوتيوب</h1>
+    <button id="toggleSettingsBtn" class="icon-btn" title="إعدادات المفتاح">⚙️</button>
+  </header>
+
+  <section id="settingsPanel" class="settings hidden">
+    <label for="apiKeyInput">مفتاح Gemini API:</label>
+    <input type="password" id="apiKeyInput" placeholder="AIzaSy..." />
+    <button id="saveKeyBtn" class="primary-btn">حفظ المفتاح</button>
+    <span id="saveStatus" class="status-text"></span>
+  </section>
+
+  <section class="quick-actions">
+    <button id="explainRecentBtn" class="action-btn">
+      ⏸️ إيش قال توه؟ (شرح آخر دقيقة)
+    </button>
+  </section>
+
+  <main id="chatBox" class="chat-box">
+    <div class="msg ai">أهلاً! افتحي أي فيديو يوتيوب واضغطي الزر بالأعلى أو اسأليني مباشرة عن النقطة الحالية.</div>
+  </main>
+
+  <footer class="input-area">
+    <textarea id="questionInput" rows="2" placeholder="اسألي عن النقطة الحالية..."></textarea>
+    <button id="sendBtn" class="primary-btn">إرسال</button>
+  </footer>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
