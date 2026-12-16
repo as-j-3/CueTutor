@@ -3,7 +3,7 @@
   "name": "YouTube AI Companion",
   "version": "1.0.0",
   "description": "مساعد ذكي يتابع فيديوهات يوتيوب معك لحظة بلحظة ويشرحها بالعربي",
-  "permissions": ["sidePanel", "activeTab", "storage"],
+  "permissions": ["sidePanel", "activeTab", "storage", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://generativelanguage.googleapis.com/*"

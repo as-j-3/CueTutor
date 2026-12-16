@@ -1,11 +1,18 @@
-let cachedVideoId = null;
-let cachedTranscript = [];
+if (!window.__ytAiCompanionLoaded) {
+  window.__ytAiCompanionLoaded = true;
 
-// استخراج معرف الفيديو الحالي من الرابط
-function getCurrentVideoId() {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("v");
-}
+  let cachedVideoId = null;
+  let cachedTranscript = [];
+
+  // استخراج معرف الفيديو الحالي من الرابط (يدعم watch و shorts)
+  function getCurrentVideoId() {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get("v");
+    if (v) return v;
+
+    const shortsMatch = window.location.pathname.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
+    return shortsMatch ? shortsMatch[1] : null;
+  }
 
 // استخراج مصفوفة مسارات الترجمة من كود الصفحة بطريقة آمنة ضد الأقواس المتداخلة
 function extractCaptionTracks(html) {
@@ -142,3 +149,4 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 });
+}
