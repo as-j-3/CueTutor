@@ -1,0 +1,6 @@
+{
+  "extName": { "message": "CueTutor" },
+  "extDescription": { "message": "مساعد تعليمي ذكي يتابع محاضرات يوتيوب لحظة بلحظة — شرح فوري بـ Alt+Q، خرائط محاضرات، اختبارات وملاحظات بـ 8 لغات." },
+  "actionTitle": { "message": "فتح CueTutor" },
+  "cmdExplainRecent": { "message": "إيقاف الفيديو مؤقتاً وشرح آخر دقيقة" }
+}

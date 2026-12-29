@@ -12,17 +12,17 @@
       <img src="icons/icon48.png" alt="CueTutor" class="brand-logo" />
       <div class="brand-text">
         <h1>CueTutor</h1>
-        <span class="brand-subtitle">شرح ذكي لحظة بلحظة</span>
+        <span class="brand-subtitle" data-i18n="subtitle">شرح ذكي لحظة بلحظة</span>
       </div>
     </div>
     <div class="header-actions">
-      <button id="newChatBtn" class="icon-btn" title="محادثة جديدة" aria-label="محادثة جديدة" type="button">
+      <button id="newChatBtn" class="icon-btn" data-i18n-title="newChat" title="محادثة جديدة" aria-label="محادثة جديدة" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 5v14"></path>
           <path d="M5 12h14"></path>
         </svg>
       </button>
-      <button id="toggleThemeBtn" class="icon-btn" title="تبديل المظهر (غامق / فاتح)" aria-label="تبديل المظهر" type="button">
+      <button id="toggleThemeBtn" class="icon-btn" data-i18n-title="toggleTheme" title="تبديل المظهر (غامق / فاتح)" aria-label="تبديل المظهر" type="button">
         <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="4"></circle>
           <path d="M12 2v2"></path>
@@ -38,7 +38,7 @@
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </svg>
       </button>
-      <button id="toggleSettingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات" type="button">
+      <button id="toggleSettingsBtn" class="icon-btn" data-i18n-title="settings" title="الإعدادات" aria-label="الإعدادات" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -50,7 +50,7 @@
   <section id="settingsPanel" class="settings hidden">
     <div class="settings-grid">
       <div class="settings-field">
-        <label for="explainLangSelect">لغة الشرح</label>
+        <label for="explainLangSelect" data-i18n="langLabel">اللغة (الواجهة والشرح)</label>
         <select id="explainLangSelect">
           <option value="ar">العربية (فصحى مبسّطة)</option>
           <option value="ar-gulf">العربية (لهجة خليجية)</option>
@@ -63,30 +63,30 @@
         </select>
       </div>
       <div class="settings-field">
-        <label for="studyLevelSelect">مستوى الشرح</label>
+        <label for="studyLevelSelect" data-i18n="levelLabel">مستوى الشرح</label>
         <select id="studyLevelSelect">
-          <option value="beginner">مبتدئ (تبسيط شديد)</option>
-          <option value="university" selected>جامعي (متوازن)</option>
-          <option value="advanced">متقدم / مقابلات عمل</option>
+          <option value="beginner" data-i18n="levelBeginner">مبتدئ (تبسيط شديد)</option>
+          <option value="university" selected data-i18n="levelUniversity">جامعي (متوازن)</option>
+          <option value="advanced" data-i18n="levelAdvanced">متقدم / مقابلات عمل</option>
         </select>
       </div>
     </div>
 
-    <div id="usageInfo" class="usage-info">جاري التحقق من الرصيد اليومي...</div>
+    <div id="usageInfo" class="usage-info" data-i18n="checkingUsage">جاري التحقق من الرصيد اليومي...</div>
 
     <label class="toggle-row" for="useOwnKeyToggle">
       <input type="checkbox" id="useOwnKeyToggle" />
-      <span>استخدام مفتاحي الخاص (متقدم)</span>
+      <span data-i18n="useOwnKey">استخدام مفتاحي الخاص (متقدم)</span>
     </label>
 
     <div id="ownKeySection" class="own-key-section hidden">
       <div class="settings-header">
-        <label for="apiKeyInput">مفتاح Gemini API</label>
-        <span class="settings-hint">يُحفظ محلياً على جهازك</span>
+        <label for="apiKeyInput" data-i18n="apiKeyLabel">مفتاح Gemini API</label>
+        <span class="settings-hint" data-i18n="apiKeyHint">يُحفظ محلياً على جهازك</span>
       </div>
       <div class="input-with-toggle">
         <input type="password" id="apiKeyInput" placeholder="AIzaSy..." dir="ltr" />
-        <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
+        <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" data-i18n-title="toggleKeyVis" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
             <circle cx="12" cy="12" r="3"></circle>
@@ -96,7 +96,7 @@
     </div>
 
     <div class="settings-actions">
-      <button id="saveKeyBtn" class="primary-btn" type="button">حفظ الإعدادات</button>
+      <button id="saveKeyBtn" class="primary-btn" type="button" data-i18n="saveSettings">حفظ الإعدادات</button>
       <span id="saveStatus" class="status-text"></span>
     </div>
   </section>
@@ -104,16 +104,16 @@
   <nav class="tabs-bar" aria-label="التنقل الرئيسي">
     <button id="tabChatBtn" class="tab-btn active" type="button">
       <span class="tab-icon" aria-hidden="true">💬</span>
-      <span>المحادثة</span>
+      <span data-i18n="tabChat">المحادثة</span>
     </button>
     <button id="tabHistoryBtn" class="tab-btn" type="button">
       <span class="tab-icon" aria-hidden="true">🕒</span>
-      <span>السجل</span>
+      <span data-i18n="tabHistory">السجل</span>
       <span id="historyCountBadge" class="badge">0</span>
     </button>
     <button id="tabNotesBtn" class="tab-btn" type="button">
       <span class="tab-icon" aria-hidden="true">📓</span>
-      <span>ملخصي</span>
+      <span data-i18n="tabNotes">ملخصي</span>
       <span id="notesCountBadge" class="badge">0</span>
     </button>
   </nav>
@@ -129,38 +129,34 @@
           </svg>
         </span>
         <span class="action-label">
-          <strong>اشرح آخر دقيقة</strong>
-          <small>إيقاف مؤقت وتوضيح المقطع الحالي</small>
+          <strong data-i18n="explainRecentTitle">اشرح آخر دقيقة</strong>
+          <small data-i18n="explainRecentSub">إيقاف مؤقت وتوضيح المقطع الحالي</small>
         </span>
         <kbd class="kbd-hint" dir="ltr">Alt+Q</kbd>
       </button>
 
       <div class="mode-chips">
-        <button id="modeMapBtn" class="chip-btn" type="button" title="خريطة المحاضرة الكاملة">
+        <button id="modeMapBtn" class="chip-btn" type="button">
           <span aria-hidden="true">🗺️</span>
-          <span>خريطة المحاضرة</span>
+          <span data-i18n="modeMap">خريطة المحاضرة</span>
         </button>
-        <button id="modeQuizBtn" class="chip-btn" type="button" title="اختبار سريع من آخر 5 دقائق">
+        <button id="modeQuizBtn" class="chip-btn" type="button">
           <span aria-hidden="true">🧠</span>
-          <span>اختبرني</span>
+          <span data-i18n="modeQuiz">اختبرني</span>
         </button>
-        <button id="modeExampleBtn" class="chip-btn" type="button" title="شرح بمثال عملي">
+        <button id="modeExampleBtn" class="chip-btn" type="button">
           <span aria-hidden="true">💡</span>
-          <span>مثال عملي</span>
+          <span data-i18n="modeExample">مثال عملي</span>
         </button>
       </div>
     </section>
 
-    <main id="chatBox" class="chat-box">
-      <div class="msg ai">
-        <div class="msg-body">أهلاً! افتحي أي فيديو يوتيوب واضغطي الزر بالأعلى أو استخدمي الاختصار <code>Alt+Q</code> للشرح الفوري.</div>
-      </div>
-    </main>
+    <main id="chatBox" class="chat-box"></main>
 
     <footer class="input-area">
       <div class="input-wrapper">
-        <textarea id="questionInput" rows="1" placeholder="اسألي عن النقطة الحالية أو تابعي المحادثة..."></textarea>
-        <button id="sendBtn" class="send-btn" title="إرسال" aria-label="إرسال" type="button">
+        <textarea id="questionInput" rows="1" data-i18n-placeholder="inputPlaceholder" placeholder="اسألي عن النقطة الحالية أو تابعي المحادثة..."></textarea>
+        <button id="sendBtn" class="send-btn" data-i18n-title="send" title="إرسال" aria-label="إرسال" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="22" y1="2" x2="11" y2="13"></line>
             <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
@@ -174,7 +170,7 @@
   <section id="historyView" class="view-container history-view hidden">
     <div class="history-toolbar">
       <span id="historySummaryText" class="history-summary">إجمالي المحادثات: 0</span>
-      <button id="historyNewChatBtn" class="primary-btn" type="button">+ محادثة جديدة</button>
+      <button id="historyNewChatBtn" class="primary-btn" type="button" data-i18n="newChatBtn">+ محادثة جديدة</button>
     </div>
     <main id="historyList" class="history-list"></main>
   </section>
@@ -182,28 +178,22 @@
   <!-- عرض ملخصي والملاحظات -->
   <section id="notesView" class="view-container notes-view hidden">
     <div class="custom-note-box">
-      <textarea id="customNoteInput" rows="2" placeholder="اكتبي ملاحظتك السريعة هنا وستُربط بالتوقيت الحالي..."></textarea>
-      <button id="addCustomNoteBtn" class="primary-btn full-width" type="button">+ حفظ ملاحظة عند التوقيت الحالي</button>
+      <textarea id="customNoteInput" rows="2" data-i18n-placeholder="customNotePlaceholder" placeholder="اكتبي ملاحظتك السريعة هنا وستُربط بالتوقيت الحالي..."></textarea>
+      <button id="addCustomNoteBtn" class="primary-btn full-width" type="button" data-i18n="addCustomNote">+ حفظ ملاحظة عند التوقيت الحالي</button>
     </div>
 
     <div class="notes-toolbar">
       <button id="exportMdBtn" class="secondary-btn" type="button">
         <span aria-hidden="true">⬇️</span>
-        <span>تصدير Markdown</span>
+        <span data-i18n="exportMd">تصدير Markdown</span>
       </button>
       <button id="exportPdfBtn" class="secondary-btn" type="button">
         <span aria-hidden="true">🖨️</span>
-        <span>PDF / طباعة</span>
+        <span data-i18n="exportPdf">PDF / طباعة</span>
       </button>
     </div>
 
-    <main id="notesList" class="notes-list">
-      <div class="notes-empty">
-        <span class="notes-empty-icon" aria-hidden="true">📝</span>
-        <p>لا توجد ملاحظات محفوظة لهذا الفيديو بعد.</p>
-        <small>اضغطي «حفظ في ملخصي» أسفل أي رد أو أضيفي ملاحظتك بالأعلى.</small>
-      </div>
-    </main>
+    <main id="notesList" class="notes-list"></main>
   </section>
 
   <script type="module" src="sidepanel.js"></script>

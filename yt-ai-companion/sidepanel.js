@@ -5,6 +5,12 @@ import {
   tryParseQuizJson,
 } from "./aiService.js";
 import { fetchUsage, streamViaProxy } from "./apiClient.js";
+import {
+  applyDocumentLocale,
+  detectDefaultExplainLang,
+  resolveUiLocale,
+  t,
+} from "./i18n.js";
 
 // عناصر الواجهة الرئيسية
 const chatBox = document.getElementById("chatBox");
@@ -109,10 +115,14 @@ function setBusyState(busy) {
   modeExampleBtn.disabled = busy;
 }
 
+let latestUsage = null;
+const tr = (key, vars) => t(currentSettings.explainLang, key, vars);
+
 function formatChatDate(ts) {
   if (!ts) return "";
   try {
-    return new Date(ts).toLocaleString("ar-SA", {
+    const loc = resolveUiLocale(currentSettings.explainLang);
+    return new Date(ts).toLocaleString(loc === "ar" ? "ar-SA" : loc, {
       month: "short",
       day: "numeric",
       hour: "2-digit",
@@ -144,15 +154,19 @@ async function toggleTheme() {
 // الإعدادات (اللغة + مستوى الشرح + وضع المفتاح الخاص الاختياري)
 // =========================================================================
 function updateUsageDisplay(usage) {
+  if (usage !== undefined) latestUsage = usage;
   if (currentSettings.useOwnKey) {
-    usageInfo.textContent = "وضع المفتاح الخاص مفعّل";
+    usageInfo.textContent = tr("usageOwnKeyActive");
     return;
   }
-  if (usage && Number.isFinite(usage.remaining) && Number.isFinite(usage.limit)) {
-    usageInfo.textContent = `المتبقي اليوم: ${usage.remaining} من ${usage.limit}`;
+  if (latestUsage && Number.isFinite(latestUsage.remaining) && Number.isFinite(latestUsage.limit)) {
+    usageInfo.textContent = tr("usageRemaining", {
+      remaining: latestUsage.remaining,
+      limit: latestUsage.limit,
+    });
     return;
   }
-  usageInfo.textContent = "الخدمة السحابية المجانية مفعّلة";
+  usageInfo.textContent = tr("usageFreeActive");
 }
 
 function syncOwnKeyVisibility() {
@@ -184,7 +198,7 @@ async function loadSettings() {
 
   currentSettings = {
     geminiApiKey: stored.geminiApiKey || "",
-    explainLang: stored.explainLang || "ar",
+    explainLang: stored.explainLang || detectDefaultExplainLang(),
     studyLevel: stored.studyLevel || "university",
     useOwnKey: Boolean(stored.useOwnKey),
     theme: stored.theme === "light" ? "light" : "dark",
@@ -196,6 +210,7 @@ async function loadSettings() {
   useOwnKeyToggle.checked = currentSettings.useOwnKey;
   syncOwnKeyVisibility();
   applyTheme(currentSettings.theme);
+  applyDocumentLocale(currentSettings.explainLang);
 }
 
 async function saveSettings() {
@@ -208,8 +223,13 @@ async function saveSettings() {
   };
 
   await chrome.storage.local.set(currentSettings);
+  applyDocumentLocale(currentSettings.explainLang);
+  updateHistoryBadge();
+  renderHistoryList();
+  renderChatMessages();
+  renderNotesList();
   await refreshUsageInfo();
-  saveStatus.textContent = "تم الحفظ بنجاح";
+  saveStatus.textContent = tr("savedOk");
   setTimeout(() => {
     saveStatus.textContent = "";
     settingsPanel.classList.add("hidden");
@@ -332,7 +352,7 @@ function openChatFromHistory(chatId) {
 function updateHistoryBadge() {
   const count = allChats.length;
   historyCountBadge.textContent = String(count);
-  historySummaryText.textContent = `إجمالي المحادثات: ${count}`;
+  historySummaryText.textContent = tr("totalChats", { count });
 }
 
 function renderHistoryList() {
@@ -341,10 +361,15 @@ function renderHistoryList() {
   if (allChats.length === 0) {
     const empty = document.createElement("div");
     empty.className = "notes-empty";
-    empty.innerHTML =
-      '<span class="notes-empty-icon" aria-hidden="true">💬</span>' +
-      "<p>لا توجد محادثات محفوظة بعد.</p>" +
-      "<small>ابدئي أول سؤال أو اضغطي «اشرح آخر دقيقة» ليُحفظ هنا تلقائياً.</small>";
+    const icon = document.createElement("span");
+    icon.className = "notes-empty-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "💬";
+    const p = document.createElement("p");
+    p.textContent = tr("historyEmptyTitle");
+    const small = document.createElement("small");
+    small.textContent = tr("historyEmptySub");
+    empty.append(icon, p, small);
     historyList.appendChild(empty);
     return;
   }
@@ -359,26 +384,26 @@ function renderHistoryList() {
 
     const title = document.createElement("span");
     title.className = "history-title";
-    title.textContent = chat.title || "محادثة";
+    title.textContent = chat.title || tr("defaultChatTitle");
     top.appendChild(title);
 
     if (chat.id === activeChatId) {
       const pill = document.createElement("span");
       pill.className = "history-active-pill";
-      pill.textContent = "الحالية";
+      pill.textContent = tr("activeChatPill");
       top.appendChild(pill);
     }
 
     const videoLine = document.createElement("div");
     videoLine.className = "history-video";
-    videoLine.textContent = `🎬 ${chat.videoTitle || "فيديو يوتيوب"}`;
+    videoLine.textContent = `🎬 ${chat.videoTitle || tr("defaultVideoTitle")}`;
 
     const meta = document.createElement("div");
     meta.className = "history-meta";
 
     const msgCount = document.createElement("span");
     const turns = Math.max(1, Math.ceil((chat.messages?.length || 0) / 2));
-    msgCount.textContent = `${turns} ${turns === 1 ? "سؤال" : "أسئلة"}`;
+    msgCount.textContent = `${turns} ${turns === 1 ? tr("questionsOne") : tr("questionsMany")}`;
 
     const dateSpan = document.createElement("span");
     dateSpan.textContent = formatChatDate(chat.updatedAt || chat.createdAt);
@@ -494,7 +519,7 @@ async function fetchActiveVideoContext({
   const videoId = extractVideoIdFromUrl(tab?.url || "");
 
   if (!tab || !videoId) {
-    throw new Error("افتحي صفحة فيديو على يوتيوب أولاً.");
+    throw new Error(tr("openYoutubeFirst"));
   }
 
   let response = null;
@@ -508,11 +533,11 @@ async function fetchActiveVideoContext({
     });
     response = execRes?.result;
   } catch {
-    throw new Error("تعذر الاتصال بصفحة اليوتيوب. تأكدي من فتح الفيديو ثم حاولي مرة أخرى.");
+    throw new Error(tr("youtubeConnectError"));
   }
 
   if (!response) {
-    throw new Error("لم يتم استلام استجابة من صفحة اليوتيوب.");
+    throw new Error(tr("youtubeNoResponse"));
   }
   if (response.error) {
     throw new Error(response.error);
@@ -613,7 +638,7 @@ function appendInlineFormatted(target, text) {
         chip.type = "button";
         chip.className = "ts-chip";
         chip.dataset.seconds = String(seconds);
-        chip.title = `انتقل إلى ${formatTime(seconds)}`;
+        chip.title = tr("jumpTo", { time: formatTime(seconds) });
         chip.textContent = `▶ ${cleanTs}`;
         target.appendChild(chip);
       } else {
@@ -784,7 +809,7 @@ function renderQuizWidget(container, quizObj) {
           optionButtons[q.correctIndex]?.classList.add("correct");
         }
 
-        scoreBadge.textContent = `النتيجة: ${correctCount} / ${totalCount}`;
+        scoreBadge.textContent = tr("quizScore", { correct: correctCount, total: totalCount });
 
         expBox.textContent = "";
         if (q.explanation) {
@@ -855,11 +880,11 @@ function appendMessageActions(msgEl, { getText, timestampSec = 0 }) {
   const syncSaveBtnState = () => {
     const content = (getText() || "").trim();
     if (isAlreadySaved(content)) {
-      saveBtn.textContent = "✓ محفوظ في ملخصي";
+      saveBtn.textContent = tr("savedToNotes");
       saveBtn.classList.add("saved");
       saveBtn.disabled = true;
     } else {
-      saveBtn.textContent = "📌 حفظ في ملخصي";
+      saveBtn.textContent = tr("saveToNotes");
       saveBtn.classList.remove("saved");
       saveBtn.disabled = false;
     }
@@ -907,19 +932,19 @@ function appendMessageActions(msgEl, { getText, timestampSec = 0 }) {
   const copyBtn = document.createElement("button");
   copyBtn.type = "button";
   copyBtn.className = "msg-action-btn";
-  copyBtn.textContent = "📋 نسخ";
+  copyBtn.textContent = tr("copy");
 
   copyBtn.addEventListener("click", async () => {
     const content = (getText() || "").trim();
     if (!content) return;
     try {
       await navigator.clipboard.writeText(content);
-      copyBtn.textContent = "✓ تم النسخ";
+      copyBtn.textContent = tr("copied");
       setTimeout(() => {
-        copyBtn.textContent = "📋 نسخ";
+        copyBtn.textContent = tr("copy");
       }, 1500);
     } catch {
-      copyBtn.textContent = "تعذر النسخ";
+      copyBtn.textContent = tr("copyFailed");
     }
   });
 
@@ -932,10 +957,7 @@ function createWelcomeMessage() {
   div.className = "msg ai";
   const body = document.createElement("div");
   body.className = "msg-body";
-  renderRichContent(
-    body,
-    "أهلاً! افتحي أي فيديو يوتيوب واضغطي الزر بالأعلى أو استخدمي الاختصار `Alt+Q` للشرح الفوري."
-  );
+  renderRichContent(body, tr("welcomeText"));
   div.appendChild(body);
   return div;
 }
@@ -1054,7 +1076,7 @@ async function handleQuery({
     ownKeySection.classList.remove("hidden");
     const errEl = createMessageElement({
       type: "error",
-      text: "فعّلت «استخدام مفتاحي الخاص»؛ الرجاء إدخال مفتاح Gemini API أو إلغاء التفعيل لاستخدام الخادم المجاني.",
+      text: tr("ownKeyRequired"),
     });
     chatBox.appendChild(errEl);
     chatBox.scrollTop = chatBox.scrollHeight;
@@ -1080,9 +1102,9 @@ async function handleQuery({
 
   const loadingText =
     mode === "quiz"
-      ? "جاري إعداد اختبار تفاعلي من آخر 5 دقائق..."
+      ? tr("quizLoading")
       : mode === "map"
-        ? "جاري قراءة خريطة المحاضرة الكاملة..."
+        ? tr("mapLoading")
         : "";
   const aiMsgEl = createLoadingMessage(loadingText);
   const aiBody = aiMsgEl.querySelector(".msg-body");
@@ -1110,14 +1132,16 @@ async function handleQuery({
 
     if (!context.contextText) {
       aiMsgEl.className = "msg error";
-      renderRichContent(aiBody, "لا يوجد نص مسجّل في هذا التوقيت من الفيديو.");
+      renderRichContent(aiBody, tr("noTranscriptAtTime"));
       return;
     }
 
     const metaLabel =
       mode === "map"
-        ? `تم التقاط خريطة الفيديو الكامل (${context.duration ? formatTime(context.duration) : formatTime(context.currentTime)})`
-        : `تم التقاط السياق عند الدقيقة ${formatTime(context.currentTime)}`;
+        ? tr("metaFullMap", {
+            time: context.duration ? formatTime(context.duration) : formatTime(context.currentTime),
+          })
+        : tr("metaMoment", { time: formatTime(context.currentTime) });
 
     const metaEl = createMessageElement({ type: "meta", text: metaLabel });
     chatBox.insertBefore(metaEl, aiMsgEl);
@@ -1239,10 +1263,15 @@ function renderNotesList() {
   if (currentNotes.length === 0) {
     const empty = document.createElement("div");
     empty.className = "notes-empty";
-    empty.innerHTML =
-      '<span class="notes-empty-icon" aria-hidden="true">📝</span>' +
-      "<p>لا توجد ملاحظات محفوظة لهذا الفيديو بعد.</p>" +
-      "<small>اضغطي «حفظ في ملخصي» أسفل أي رد أو أضيفي ملاحظتك بالأعلى.</small>";
+    const icon = document.createElement("span");
+    icon.className = "notes-empty-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "📝";
+    const p = document.createElement("p");
+    p.textContent = tr("notesEmptyTitle");
+    const small = document.createElement("small");
+    small.textContent = tr("notesEmptySub");
+    empty.append(icon, p, small);
     notesList.appendChild(empty);
     return;
   }
@@ -1413,10 +1442,20 @@ toggleKeyVisibilityBtn.addEventListener("click", () => {
 useOwnKeyToggle.addEventListener("change", () => {
   syncOwnKeyVisibility();
   if (useOwnKeyToggle.checked) {
-    usageInfo.textContent = "وضع المفتاح الخاص مفعّل";
+    usageInfo.textContent = tr("usageOwnKeyActive");
   } else {
     refreshUsageInfo();
   }
+});
+
+explainLangSelect.addEventListener("change", () => {
+  currentSettings.explainLang = explainLangSelect.value || "ar";
+  applyDocumentLocale(currentSettings.explainLang);
+  updateUsageDisplay();
+  updateHistoryBadge();
+  renderHistoryList();
+  renderChatMessages();
+  renderNotesList();
 });
 
 saveKeyBtn.addEventListener("click", saveSettings);
@@ -1424,8 +1463,8 @@ saveKeyBtn.addEventListener("click", saveSettings);
 explainRecentBtn.addEventListener("click", () => {
   handleQuery({
     mode: "explain",
-    userQuestion: "اشرح بوضوح وبساطة ما ذكره المتحدث في آخر دقيقة.",
-    displayQuestion: "⏸️ اشرح آخر دقيقة",
+    userQuestion: tr("promptExplain"),
+    displayQuestion: tr("displayExplain"),
     pauseVideo: true,
     secondsBack: 60,
   });
@@ -1434,8 +1473,8 @@ explainRecentBtn.addEventListener("click", () => {
 modeMapBtn.addEventListener("click", () => {
   handleQuery({
     mode: "map",
-    userQuestion: "أنشئ خريطة كاملة للمحاضرة بتوقيتاتها وأهم الأفكار.",
-    displayQuestion: "🗺️ خريطة المحاضرة الكاملة",
+    userQuestion: tr("promptMap"),
+    displayQuestion: tr("displayMap"),
     pauseVideo: false,
     secondsBack: 60,
   });
@@ -1444,8 +1483,8 @@ modeMapBtn.addEventListener("click", () => {
 modeQuizBtn.addEventListener("click", () => {
   handleQuery({
     mode: "quiz",
-    userQuestion: "أنشئ اختباراً تفاعلياً من 3 أسئلة على آخر 5 دقائق.",
-    displayQuestion: "🧠 اختبرني (آخر 5 دقائق)",
+    userQuestion: tr("promptQuiz"),
+    displayQuestion: tr("displayQuiz"),
     pauseVideo: true,
     secondsBack: 300,
   });
@@ -1454,8 +1493,8 @@ modeQuizBtn.addEventListener("click", () => {
 modeExampleBtn.addEventListener("click", () => {
   handleQuery({
     mode: "example",
-    userQuestion: "اشرح الفكرة الحالية بمثال عملي واضح.",
-    displayQuestion: "💡 اشرح بمثال عملي",
+    userQuestion: tr("promptExample"),
+    displayQuestion: tr("displayExample"),
     pauseVideo: false,
     secondsBack: 90,
   });

@@ -1,0 +1,6 @@
+{
+  "extName": { "message": "CueTutor" },
+  "extDescription": { "message": "Real-time AI study companion for YouTube lectures — instant Alt+Q explanations, lecture maps, quizzes & study notes in 8 languages." },
+  "actionTitle": { "message": "Open CueTutor" },
+  "cmdExplainRecent": { "message": "Pause video and explain the last minute" }
+}

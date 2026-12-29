@@ -1,0 +1,6 @@
+{
+  "extName": { "message": "CueTutor" },
+  "extDescription": { "message": "Tuteur IA en temps réel pour YouTube : explications instantanées avec Alt+Q, plans de cours, quiz et notes en 8 langues." },
+  "actionTitle": { "message": "Ouvrir CueTutor" },
+  "cmdExplainRecent": { "message": "Mettre en pause et expliquer la dernière minute" }
+}

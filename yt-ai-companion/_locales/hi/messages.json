@@ -1,0 +1,6 @@
+{
+  "extName": { "message": "CueTutor" },
+  "extDescription": { "message": "YouTube लेक्चर के लिए रीयल-टाइम AI ट्यूटर — Alt+Q से तुरंत व्याख्या, लेक्चर मैप, क्विज़ और 8 भाषाओं में नोट्स।" },
+  "actionTitle": { "message": "CueTutor खोलें" },
+  "cmdExplainRecent": { "message": "वीडियो रोकें और पिछला मिनट समझाएँ" }
+}

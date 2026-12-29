@@ -1,0 +1,6 @@
+{
+  "extName": { "message": "CueTutor" },
+  "extDescription": { "message": "YouTube dersleri için gerçek zamanlı yapay zeka eğitmeni — Alt+Q ile anında açıklama, ders haritası, testler ve notlar." },
+  "actionTitle": { "message": "CueTutor'ı Aç" },
+  "cmdExplainRecent": { "message": "Videoyu duraklat ve son dakikayı açıkla" }
+}

@@ -1,4 +1,5 @@
 import { formatTime, parseTimestamp } from "./aiService.js";
+import { applyDocumentLocale, resolveUiLocale, t } from "./i18n.js";
 
 const videoTitleEl = document.getElementById("videoTitle");
 const videoMetaEl = document.getElementById("videoMeta");
@@ -121,11 +122,15 @@ printBtn.addEventListener("click", () => {
 });
 
 async function init() {
+  const { explainLang } = await chrome.storage.local.get("explainLang");
+  const lang = explainLang || "ar";
+  const locale = applyDocumentLocale(lang);
+
   const params = new URLSearchParams(window.location.search);
   const videoId = params.get("v") || "";
 
   if (!videoId) {
-    notesContainerEl.textContent = "لم يتم تحديد معرف الفيديو.";
+    notesContainerEl.textContent = t(locale, "exportNoVideo");
     notesContainerEl.className = "empty";
     return;
   }
@@ -137,10 +142,10 @@ async function init() {
 
   const notes = Array.isArray(stored[`notes_${videoId}`]) ? stored[`notes_${videoId}`] : [];
   const meta = stored[`meta_${videoId}`] || {};
-  const title = meta.title || "ملخص محاضرة يوتيوب";
+  const title = meta.title || t(locale, "defaultVideoTitle");
   const url = meta.url || buildWatchUrl(videoId, 0);
 
-  document.title = `${title} — ملخص المحاضرة`;
+  document.title = `${title} — CueTutor`;
   videoTitleEl.textContent = title;
 
   const linkEl = document.createElement("a");
@@ -150,17 +155,19 @@ async function init() {
   linkEl.textContent = url;
 
   const countSpan = document.createElement("span");
-  countSpan.textContent = `عدد الملاحظات: ${notes.length}`;
+  countSpan.textContent = t(locale, "exportNotesCount", { count: notes.length });
 
   const dateSpan = document.createElement("span");
-  dateSpan.textContent = `تاريخ التصدير: ${new Date().toLocaleDateString("ar-SA")}`;
+  dateSpan.textContent = t(locale, "exportDate", {
+    date: new Date().toLocaleDateString(resolveUiLocale(lang) === "ar" ? "ar-SA" : locale),
+  });
 
   videoMetaEl.append(countSpan, dateSpan, linkEl);
 
   if (notes.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "لا توجد ملاحظات محفوظة لهذا الفيديو بعد.";
+    empty.textContent = t(locale, "notesEmptyTitle");
     notesContainerEl.appendChild(empty);
     return;
   }

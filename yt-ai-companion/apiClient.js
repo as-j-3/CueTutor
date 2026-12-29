@@ -1,10 +1,6 @@
 import { readGeminiSse } from "./aiService.js";
 import { DEFAULT_API_BASE_URL } from "./config.js";
-
-const NETWORK_ERROR_MSG = "تعذر الاتصال بخادم CueTutor. تحقق من اتصالك بالإنترنت.";
-const BUSY_ERROR_MSG = "خدمة الذكاء الاصطناعي مشغولة حالياً، حاول بعد لحظات.";
-const GENERIC_LIMIT_MSG =
-  "تم تجاوز حد الطلبات المسموح حالياً. حاول مرة أخرى لاحقاً أو فعّل «استخدام مفتاحي الخاص» من الإعدادات.";
+import { t } from "./i18n.js";
 
 export async function getApiBaseUrl() {
   const { apiBaseUrl } = await chrome.storage.local.get("apiBaseUrl");
@@ -41,7 +37,7 @@ export async function ensureToken(force = false) {
       body: JSON.stringify({ installId }),
     });
   } catch {
-    throw new Error(NETWORK_ERROR_MSG);
+    throw new Error(t("ar", "errNetwork"));
   }
 
   if (!response.ok) {
@@ -52,9 +48,9 @@ export async function ensureToken(force = false) {
       // ignore
     }
     if (response.status === 429) {
-      throw new Error(GENERIC_LIMIT_MSG);
+      throw new Error(t("ar", "errLimit"));
     }
-    throw new Error(errBody?.error || "تعذر تسجيل الجلسة مع خادم CueTutor.");
+    throw new Error(errBody?.error || t("ar", "errNetwork"));
   }
 
   const data = await response.json();
@@ -78,7 +74,7 @@ export async function fetchUsage() {
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      throw new Error(NETWORK_ERROR_MSG);
+      throw new Error(t("ar", "errNetwork"));
     }
 
     if (response.status === 401 && attempt === 0) {
@@ -146,7 +142,7 @@ export async function streamViaProxy({
       });
     } catch (err) {
       if (err?.name === "AbortError") throw err;
-      throw new Error(NETWORK_ERROR_MSG);
+      throw new Error(t(explainLang, "errNetwork"));
     }
 
     if (response.status === 401 && attempt === 0) {
@@ -165,18 +161,16 @@ export async function streamViaProxy({
       if (response.status === 429) {
         if (errBody?.code === "QUOTA_EXCEEDED") {
           const limit = errBody?.usage?.limit ?? 20;
-          throw new Error(
-            `انتهى الرصيد اليومي المجاني (${limit} طلب). يتجدد الرصيد تلقائياً بعد منتصف الليل (UTC)، أو فعّل «استخدام مفتاحي الخاص» من الإعدادات.`
-          );
+          throw new Error(t(explainLang, "errQuota", { limit }));
         }
-        throw new Error(GENERIC_LIMIT_MSG);
+        throw new Error(t(explainLang, "errLimit"));
       }
 
       if (response.status === 503) {
-        throw new Error(BUSY_ERROR_MSG);
+        throw new Error(t(explainLang, "errBusy"));
       }
 
-      throw new Error(errBody?.error || "حدث خطأ أثناء الاتصال بخادم CueTutor.");
+      throw new Error(errBody?.error || t(explainLang, "errNetwork"));
     }
 
     const limit = parseHeaderInt(response.headers, "X-CueTutor-Limit");
