@@ -25,7 +25,13 @@ const toggleThemeBtn = document.getElementById("toggleThemeBtn");
 const themeIconSun = document.getElementById("themeIconSun");
 const themeIconMoon = document.getElementById("themeIconMoon");
 const toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
+const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+const settingsBackdrop = document.getElementById("settingsBackdrop");
 const settingsPanel = document.getElementById("settingsPanel");
+const videoContextPill = document.getElementById("videoContextPill");
+const videoContextTitle = document.getElementById("videoContextTitle");
+const quotaChip = document.getElementById("quotaChip");
+const quickDock = document.getElementById("quickDock");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const explainLangSelect = document.getElementById("explainLangSelect");
 const studyLevelSelect = document.getElementById("studyLevelSelect");
@@ -113,6 +119,32 @@ function setBusyState(busy) {
   modeMapBtn.disabled = busy;
   modeQuizBtn.disabled = busy;
   modeExampleBtn.disabled = busy;
+  chatBox.querySelectorAll(".hero-primary-card, .hero-card").forEach((btn) => {
+    btn.disabled = busy;
+  });
+}
+
+function updateVideoContextBar() {
+  if (currentVideoId) {
+    const label = currentVideoTitle || tr("defaultVideoTitle");
+    videoContextPill.classList.add("connected");
+    videoContextPill.title = label;
+    videoContextTitle.textContent = label;
+  } else {
+    videoContextPill.classList.remove("connected");
+    videoContextPill.title = "";
+    videoContextTitle.textContent = tr("noVideoConnected");
+  }
+}
+
+function openSettingsSheet() {
+  settingsBackdrop.classList.remove("hidden");
+  settingsPanel.classList.remove("hidden");
+}
+
+function closeSettingsSheet() {
+  settingsBackdrop.classList.add("hidden");
+  settingsPanel.classList.add("hidden");
 }
 
 let latestUsage = null;
@@ -157,6 +189,7 @@ function updateUsageDisplay(usage) {
   if (usage !== undefined) latestUsage = usage;
   if (currentSettings.useOwnKey) {
     usageInfo.textContent = tr("usageOwnKeyActive");
+    quotaChip.textContent = "BYOK";
     return;
   }
   if (latestUsage && Number.isFinite(latestUsage.remaining) && Number.isFinite(latestUsage.limit)) {
@@ -164,9 +197,11 @@ function updateUsageDisplay(usage) {
       remaining: latestUsage.remaining,
       limit: latestUsage.limit,
     });
+    quotaChip.textContent = `${latestUsage.remaining}/${latestUsage.limit}`;
     return;
   }
   usageInfo.textContent = tr("usageFreeActive");
+  quotaChip.textContent = "Free";
 }
 
 function syncOwnKeyVisibility() {
@@ -224,6 +259,7 @@ async function saveSettings() {
 
   await chrome.storage.local.set(currentSettings);
   applyDocumentLocale(currentSettings.explainLang);
+  updateVideoContextBar();
   updateHistoryBadge();
   renderHistoryList();
   renderChatMessages();
@@ -232,8 +268,8 @@ async function saveSettings() {
   saveStatus.textContent = tr("savedOk");
   setTimeout(() => {
     saveStatus.textContent = "";
-    settingsPanel.classList.add("hidden");
-  }, 1100);
+    closeSettingsSheet();
+  }, 900);
 }
 
 // =========================================================================
@@ -439,6 +475,7 @@ async function loadVideoState(videoId, tabTitle = "", tabUrl = "") {
     currentVideoTitle = "";
     currentVideoUrl = "";
     currentNotes = [];
+    updateVideoContextBar();
     renderNotesList();
     updateNotesBadge();
     return;
@@ -454,6 +491,8 @@ async function loadVideoState(videoId, tabTitle = "", tabUrl = "") {
   if (!currentVideoTitle && stored[`meta_${videoId}`]?.title) {
     currentVideoTitle = stored[`meta_${videoId}`].title;
   }
+
+  updateVideoContextBar();
 
   // فتح أحدث محادثة مرتبطة بهذا الفيديو إن وجدت، وإلا بدء محادثة جديدة نظيفة
   const latestForVideo = allChats.find((c) => c.videoId === videoId);
@@ -557,6 +596,7 @@ async function fetchActiveVideoContext({
     currentVideoTitle = response.videoTitle;
     currentVideoUrl = tab.url || buildWatchUrlWithTime(currentVideoId, 0);
   }
+  updateVideoContextBar();
 
   return response;
 }
@@ -953,13 +993,80 @@ function appendMessageActions(msgEl, { getText, timestampSec = 0 }) {
 }
 
 function createWelcomeMessage() {
-  const div = document.createElement("div");
-  div.className = "msg ai";
-  const body = document.createElement("div");
-  body.className = "msg-body";
-  renderRichContent(body, tr("welcomeText"));
-  div.appendChild(body);
-  return div;
+  const wrap = document.createElement("div");
+  wrap.className = "hero-empty";
+
+  const top = document.createElement("div");
+  top.className = "hero-top";
+
+  const logo = document.createElement("img");
+  logo.src = "icons/icon48.png";
+  logo.alt = "CueTutor";
+  logo.className = "hero-logo";
+
+  const title = document.createElement("h2");
+  title.className = "hero-title";
+  title.textContent = tr("heroTitle");
+
+  const sub = document.createElement("p");
+  sub.className = "hero-sub";
+  sub.textContent = tr("heroSub");
+
+  top.append(logo, title, sub);
+
+  const primaryBtn = document.createElement("button");
+  primaryBtn.type = "button";
+  primaryBtn.className = "hero-primary-card";
+  primaryBtn.disabled = isBusy;
+  primaryBtn.addEventListener("click", () => explainRecentBtn.click());
+
+  const iconBox = document.createElement("span");
+  iconBox.className = "action-icon";
+  iconBox.setAttribute("aria-hidden", "true");
+  iconBox.textContent = "⏸";
+
+  const labelBox = document.createElement("span");
+  labelBox.className = "action-label";
+  const strong = document.createElement("strong");
+  strong.textContent = tr("explainRecentTitle");
+  const small = document.createElement("small");
+  small.textContent = tr("explainRecentSub");
+  labelBox.append(strong, small);
+
+  const kbd = document.createElement("kbd");
+  kbd.className = "kbd-hint";
+  kbd.dir = "ltr";
+  kbd.textContent = "Alt+Q";
+
+  primaryBtn.append(iconBox, labelBox, kbd);
+
+  const grid = document.createElement("div");
+  grid.className = "hero-grid";
+
+  const quickCards = [
+    { emoji: "🗺️", label: tr("modeMap"), onClick: () => modeMapBtn.click() },
+    { emoji: "🧠", label: tr("modeQuiz"), onClick: () => modeQuizBtn.click() },
+    { emoji: "💡", label: tr("modeExample"), onClick: () => modeExampleBtn.click() },
+  ];
+
+  for (const item of quickCards) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "hero-card";
+    card.disabled = isBusy;
+    const em = document.createElement("span");
+    em.className = "hero-card-emoji";
+    em.setAttribute("aria-hidden", "true");
+    em.textContent = item.emoji;
+    const txt = document.createElement("span");
+    txt.textContent = item.label;
+    card.append(em, txt);
+    card.addEventListener("click", item.onClick);
+    grid.appendChild(card);
+  }
+
+  wrap.append(top, primaryBtn, grid);
+  return wrap;
 }
 
 function createMessageElement(msgObj) {
@@ -999,7 +1106,10 @@ function createMessageElement(msgObj) {
 
 function renderChatMessages() {
   chatBox.textContent = "";
-  if (sessionMessages.length === 0) {
+  const isEmpty = sessionMessages.length === 0;
+  quickDock.classList.toggle("hidden", isEmpty);
+
+  if (isEmpty) {
     chatBox.appendChild(createWelcomeMessage());
     return;
   }
@@ -1072,7 +1182,7 @@ async function handleQuery({
   const useOwnKey = Boolean(currentSettings.useOwnKey);
   const apiKey = apiKeyInput.value.trim() || currentSettings.geminiApiKey;
   if (useOwnKey && !apiKey) {
-    settingsPanel.classList.remove("hidden");
+    openSettingsSheet();
     ownKeySection.classList.remove("hidden");
     const errEl = createMessageElement({
       type: "error",
@@ -1085,6 +1195,7 @@ async function handleQuery({
 
   switchTab("chat");
   setBusyState(true);
+  quickDock.classList.remove("hidden");
 
   const visibleQuestion = displayQuestion || userQuestion;
   const userMsgObj = {
@@ -1432,7 +1543,19 @@ historyNewChatBtn.addEventListener("click", startNewChat);
 toggleThemeBtn.addEventListener("click", toggleTheme);
 
 toggleSettingsBtn.addEventListener("click", () => {
-  settingsPanel.classList.toggle("hidden");
+  if (settingsPanel.classList.contains("hidden")) {
+    openSettingsSheet();
+  } else {
+    closeSettingsSheet();
+  }
+});
+
+closeSettingsBtn.addEventListener("click", closeSettingsSheet);
+settingsBackdrop.addEventListener("click", closeSettingsSheet);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !settingsPanel.classList.contains("hidden")) {
+    closeSettingsSheet();
+  }
 });
 
 toggleKeyVisibilityBtn.addEventListener("click", () => {
@@ -1441,8 +1564,10 @@ toggleKeyVisibilityBtn.addEventListener("click", () => {
 
 useOwnKeyToggle.addEventListener("change", () => {
   syncOwnKeyVisibility();
+  currentSettings.useOwnKey = useOwnKeyToggle.checked;
+  chrome.storage.local.set({ useOwnKey: currentSettings.useOwnKey }).catch(() => {});
   if (useOwnKeyToggle.checked) {
-    usageInfo.textContent = tr("usageOwnKeyActive");
+    updateUsageDisplay(null);
   } else {
     refreshUsageInfo();
   }
@@ -1450,12 +1575,19 @@ useOwnKeyToggle.addEventListener("change", () => {
 
 explainLangSelect.addEventListener("change", () => {
   currentSettings.explainLang = explainLangSelect.value || "ar";
+  chrome.storage.local.set({ explainLang: currentSettings.explainLang }).catch(() => {});
   applyDocumentLocale(currentSettings.explainLang);
+  updateVideoContextBar();
   updateUsageDisplay();
   updateHistoryBadge();
   renderHistoryList();
   renderChatMessages();
   renderNotesList();
+});
+
+studyLevelSelect.addEventListener("change", () => {
+  currentSettings.studyLevel = studyLevelSelect.value || "university";
+  chrome.storage.local.set({ studyLevel: currentSettings.studyLevel }).catch(() => {});
 });
 
 saveKeyBtn.addEventListener("click", saveSettings);

@@ -7,13 +7,11 @@
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
+  <!-- شريط علوي نظيف ومضغوط -->
   <header class="header">
     <div class="brand">
       <img src="icons/icon48.png" alt="CueTutor" class="brand-logo" />
-      <div class="brand-text">
-        <h1>CueTutor</h1>
-        <span class="brand-subtitle" data-i18n="subtitle">شرح ذكي لحظة بلحظة</span>
-      </div>
+      <h1 class="brand-name">CueTutor</h1>
     </div>
     <div class="header-actions">
       <button id="newChatBtn" class="icon-btn" data-i18n-title="newChat" title="محادثة جديدة" aria-label="محادثة جديدة" type="button">
@@ -47,113 +45,57 @@
     </div>
   </header>
 
-  <section id="settingsPanel" class="settings hidden">
-    <div class="settings-grid">
-      <div class="settings-field">
-        <label for="explainLangSelect" data-i18n="langLabel">اللغة (الواجهة والشرح)</label>
-        <select id="explainLangSelect">
-          <option value="ar">العربية (فصحى مبسّطة)</option>
-          <option value="ar-gulf">العربية (لهجة خليجية)</option>
-          <option value="en">English</option>
-          <option value="es">Español</option>
-          <option value="fr">Français</option>
-          <option value="tr">Türkçe</option>
-          <option value="ur">اردو</option>
-          <option value="hi">हिन्दी</option>
-        </select>
-      </div>
-      <div class="settings-field">
-        <label for="studyLevelSelect" data-i18n="levelLabel">مستوى الشرح</label>
-        <select id="studyLevelSelect">
-          <option value="beginner" data-i18n="levelBeginner">مبتدئ (تبسيط شديد)</option>
-          <option value="university" selected data-i18n="levelUniversity">جامعي (متوازن)</option>
-          <option value="advanced" data-i18n="levelAdvanced">متقدم / مقابلات عمل</option>
-        </select>
-      </div>
+  <!-- شريط سياق الفيديو الحي + مؤشر الرصيد -->
+  <div class="context-bar">
+    <div id="videoContextPill" class="video-pill" title="">
+      <span id="videoStatusDot" class="status-dot"></span>
+      <span id="videoContextTitle" class="video-pill-title" data-i18n="noVideoConnected">افتحي فيديو يوتيوب للبدء</span>
     </div>
+    <span id="quotaChip" class="quota-chip" dir="ltr">—</span>
+  </div>
 
-    <div id="usageInfo" class="usage-info" data-i18n="checkingUsage">جاري التحقق من الرصيد اليومي...</div>
-
-    <label class="toggle-row" for="useOwnKeyToggle">
-      <input type="checkbox" id="useOwnKeyToggle" />
-      <span data-i18n="useOwnKey">استخدام مفتاحي الخاص (متقدم)</span>
-    </label>
-
-    <div id="ownKeySection" class="own-key-section hidden">
-      <div class="settings-header">
-        <label for="apiKeyInput" data-i18n="apiKeyLabel">مفتاح Gemini API</label>
-        <span class="settings-hint" data-i18n="apiKeyHint">يُحفظ محلياً على جهازك</span>
-      </div>
-      <div class="input-with-toggle">
-        <input type="password" id="apiKeyInput" placeholder="AIzaSy..." dir="ltr" />
-        <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" data-i18n-title="toggleKeyVis" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-            <circle cx="12" cy="12" r="3"></circle>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <div class="settings-actions">
-      <button id="saveKeyBtn" class="primary-btn" type="button" data-i18n="saveSettings">حفظ الإعدادات</button>
-      <span id="saveStatus" class="status-text"></span>
-    </div>
-  </section>
-
-  <nav class="tabs-bar" aria-label="التنقل الرئيسي">
-    <button id="tabChatBtn" class="tab-btn active" type="button">
-      <span class="tab-icon" aria-hidden="true">💬</span>
-      <span data-i18n="tabChat">المحادثة</span>
-    </button>
-    <button id="tabHistoryBtn" class="tab-btn" type="button">
-      <span class="tab-icon" aria-hidden="true">🕒</span>
-      <span data-i18n="tabHistory">السجل</span>
-      <span id="historyCountBadge" class="badge">0</span>
-    </button>
-    <button id="tabNotesBtn" class="tab-btn" type="button">
-      <span class="tab-icon" aria-hidden="true">📓</span>
-      <span data-i18n="tabNotes">ملخصي</span>
-      <span id="notesCountBadge" class="badge">0</span>
-    </button>
-  </nav>
-
-  <!-- عرض المحادثة -->
-  <section id="chatView" class="view-container">
-    <section class="quick-actions">
-      <button id="explainRecentBtn" class="action-btn" type="button">
-        <span class="action-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="5" width="4" height="14" rx="1.2"></rect>
-            <rect x="14" y="5" width="4" height="14" rx="1.2"></rect>
-          </svg>
-        </span>
-        <span class="action-label">
-          <strong data-i18n="explainRecentTitle">اشرح آخر دقيقة</strong>
-          <small data-i18n="explainRecentSub">إيقاف مؤقت وتوضيح المقطع الحالي</small>
-        </span>
-        <kbd class="kbd-hint" dir="ltr">Alt+Q</kbd>
+  <!-- شريط تبويبات مدمج بأسلوب Segmented Control -->
+  <div class="tabs-shell">
+    <nav class="tabs-bar" aria-label="التنقل الرئيسي">
+      <button id="tabChatBtn" class="tab-btn active" type="button">
+        <span data-i18n="tabChat">المحادثة</span>
       </button>
+      <button id="tabHistoryBtn" class="tab-btn" type="button">
+        <span data-i18n="tabHistory">السجل</span>
+        <span id="historyCountBadge" class="badge">0</span>
+      </button>
+      <button id="tabNotesBtn" class="tab-btn" type="button">
+        <span data-i18n="tabNotes">ملخصي</span>
+        <span id="notesCountBadge" class="badge">0</span>
+      </button>
+    </nav>
+  </div>
 
-      <div class="mode-chips">
-        <button id="modeMapBtn" class="chip-btn" type="button">
+  <!-- عرض المحادثة: مساحة قراءة واسعة + شريط أوامر مدمج فوق مربع الإدخال -->
+  <section id="chatView" class="view-container">
+    <main id="chatBox" class="chat-box"></main>
+
+    <footer class="composer-dock">
+      <div id="quickDock" class="quick-dock hidden">
+        <button id="explainRecentBtn" class="dock-pill primary" type="button" data-i18n-title="explainRecentTitle">
+          <span class="dock-icon" aria-hidden="true">⏸</span>
+          <span data-i18n="quickLastMin">آخر دقيقة</span>
+          <kbd class="kbd-mini" dir="ltr">Alt+Q</kbd>
+        </button>
+        <button id="modeMapBtn" class="dock-pill" type="button" data-i18n-title="modeMap">
           <span aria-hidden="true">🗺️</span>
           <span data-i18n="modeMap">خريطة المحاضرة</span>
         </button>
-        <button id="modeQuizBtn" class="chip-btn" type="button">
+        <button id="modeQuizBtn" class="dock-pill" type="button" data-i18n-title="modeQuiz">
           <span aria-hidden="true">🧠</span>
           <span data-i18n="modeQuiz">اختبرني</span>
         </button>
-        <button id="modeExampleBtn" class="chip-btn" type="button">
+        <button id="modeExampleBtn" class="dock-pill" type="button" data-i18n-title="modeExample">
           <span aria-hidden="true">💡</span>
           <span data-i18n="modeExample">مثال عملي</span>
         </button>
       </div>
-    </section>
 
-    <main id="chatBox" class="chat-box"></main>
-
-    <footer class="input-area">
       <div class="input-wrapper">
         <textarea id="questionInput" rows="1" data-i18n-placeholder="inputPlaceholder" placeholder="اسألي عن النقطة الحالية أو تابعي المحادثة..."></textarea>
         <button id="sendBtn" class="send-btn" data-i18n-title="send" title="إرسال" aria-label="إرسال" type="button">
@@ -195,6 +137,75 @@
 
     <main id="notesList" class="notes-list"></main>
   </section>
+
+  <!-- لوحة الإعدادات المنزلقة (Overlay Sheet) حتى لا تضغط مساحة المحادثة -->
+  <div id="settingsBackdrop" class="sheet-backdrop hidden"></div>
+  <aside id="settingsPanel" class="settings-sheet hidden" aria-label="الإعدادات">
+    <div class="sheet-header">
+      <h2 data-i18n="settings">الإعدادات</h2>
+      <button id="closeSettingsBtn" class="icon-btn" data-i18n-title="closeSettings" title="إغلاق الإعدادات" aria-label="إغلاق الإعدادات" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="sheet-body">
+      <div id="usageInfo" class="usage-info" data-i18n="checkingUsage">جاري التحقق من الرصيد اليومي...</div>
+
+      <div class="settings-field">
+        <label for="explainLangSelect" data-i18n="langLabel">اللغة (الواجهة والشرح)</label>
+        <select id="explainLangSelect">
+          <option value="ar">العربية (فصحى مبسّطة)</option>
+          <option value="ar-gulf">العربية (لهجة خليجية)</option>
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="fr">Français</option>
+          <option value="tr">Türkçe</option>
+          <option value="ur">اردو</option>
+          <option value="hi">हिन्दी</option>
+        </select>
+      </div>
+
+      <div class="settings-field">
+        <label for="studyLevelSelect" data-i18n="levelLabel">مستوى الشرح</label>
+        <select id="studyLevelSelect">
+          <option value="beginner" data-i18n="levelBeginner">مبتدئ (تبسيط شديد)</option>
+          <option value="university" selected data-i18n="levelUniversity">جامعي (متوازن)</option>
+          <option value="advanced" data-i18n="levelAdvanced">متقدم / مقابلات عمل</option>
+        </select>
+      </div>
+
+      <div class="sheet-divider"></div>
+
+      <label class="toggle-row" for="useOwnKeyToggle">
+        <input type="checkbox" id="useOwnKeyToggle" />
+        <span data-i18n="useOwnKey">استخدام مفتاحي الخاص (متقدم)</span>
+      </label>
+
+      <div id="ownKeySection" class="own-key-section hidden">
+        <div class="settings-header">
+          <label for="apiKeyInput" data-i18n="apiKeyLabel">مفتاح Gemini API</label>
+          <span class="settings-hint" data-i18n="apiKeyHint">يُحفظ محلياً على جهازك</span>
+        </div>
+        <div class="input-with-toggle">
+          <input type="password" id="apiKeyInput" placeholder="AIzaSy..." dir="ltr" />
+          <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" data-i18n-title="toggleKeyVis" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-actions">
+        <button id="saveKeyBtn" class="primary-btn full-width" type="button" data-i18n="saveSettings">حفظ الإعدادات</button>
+        <span id="saveStatus" class="status-text"></span>
+      </div>
+    </div>
+  </aside>
 
   <script type="module" src="sidepanel.js"></script>
 </body>
