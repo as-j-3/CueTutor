@@ -150,28 +150,6 @@ body {
   color: var(--text-strong);
 }
 
-.history-trigger {
-  position: relative;
-}
-
-.mini-badge {
-  position: absolute;
-  top: -2px;
-  inset-inline-end: -2px;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--primary);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
 /* 2. Implicit Page-Awareness Context Bar */
 .context-bar {
   display: flex;

@@ -51,7 +51,6 @@ const toggleHistoryBtn = document.getElementById("toggleHistoryBtn");
 const closeHistoryBtn = document.getElementById("closeHistoryBtn");
 const historyBackdrop = document.getElementById("historyBackdrop");
 const historyDrawer = document.getElementById("historyDrawer");
-const historyCountBadge = document.getElementById("historyCountBadge");
 const historyDrawerCount = document.getElementById("historyDrawerCount");
 const historySummaryText = document.getElementById("historySummaryText");
 const historyNewChatBtn = document.getElementById("historyNewChatBtn");
@@ -405,8 +404,6 @@ function openChatFromHistory(chatId) {
 
 function updateHistoryBadge() {
   const count = allChats.length;
-  historyCountBadge.textContent = count > 99 ? "99+" : String(count);
-  historyCountBadge.classList.toggle("hidden", count === 0);
   historyDrawerCount.textContent = String(count);
   historySummaryText.textContent = tr("totalChats", { count });
 }
