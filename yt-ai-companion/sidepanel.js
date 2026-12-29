@@ -1150,8 +1150,8 @@ clearChatBtn.addEventListener("click", async () => {
 explainRecentBtn.addEventListener("click", () => {
   handleQuery({
     mode: "explain",
-    userQuestion: "اشرح ببساطة إيش قال المتحدث في آخر دقيقة.",
-    displayQuestion: "⏸️ إيش قال توه؟ (آخر دقيقة)",
+    userQuestion: "اشرح بوضوح وبساطة ما ذكره المتحدث في آخر دقيقة.",
+    displayQuestion: "⏸️ اشرح آخر دقيقة",
     pauseVideo: true,
     secondsBack: 60,
   });
