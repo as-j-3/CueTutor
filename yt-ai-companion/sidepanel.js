@@ -674,32 +674,60 @@ function appendMessageActions(msgEl, { getText, timestampSec = 0 }) {
   const saveBtn = document.createElement("button");
   saveBtn.type = "button";
   saveBtn.className = "msg-action-btn";
-  saveBtn.textContent = "📌 حفظ في ملخصي";
 
-  saveBtn.addEventListener("click", async () => {
+  const isAlreadySaved = (content) =>
+    Boolean(content) && currentNotes.some((n) => (n.text || "").trim() === content);
+
+  const syncSaveBtnState = () => {
     const content = (getText() || "").trim();
-    if (!content) return;
-    if (!currentVideoId) {
-      await syncActiveTab(true);
-    }
-    if (!currentVideoId) return;
-
-    currentNotes.push({
-      id: makeId("note"),
-      timestampSec: Math.max(0, Math.floor(Number(timestampSec) || 0)),
-      label: "من الشرح الذكي",
-      text: content,
-      createdAt: Date.now(),
-    });
-    await saveCurrentNotes();
-    renderNotesList();
-
-    saveBtn.textContent = "✓ محفوظ";
-    saveBtn.classList.add("saved");
-    setTimeout(() => {
+    if (isAlreadySaved(content)) {
+      saveBtn.textContent = "✓ محفوظ في ملخصي";
+      saveBtn.classList.add("saved");
+      saveBtn.disabled = true;
+    } else {
       saveBtn.textContent = "📌 حفظ في ملخصي";
       saveBtn.classList.remove("saved");
-    }, 1800);
+      saveBtn.disabled = false;
+    }
+  };
+
+  syncSaveBtnState();
+
+  let isSaving = false;
+  saveBtn.addEventListener("click", async () => {
+    if (isSaving) return;
+    const content = (getText() || "").trim();
+    if (!content) return;
+
+    if (isAlreadySaved(content)) {
+      syncSaveBtnState();
+      return;
+    }
+
+    isSaving = true;
+    saveBtn.disabled = true;
+    try {
+      if (!currentVideoId) {
+        await syncActiveTab(true);
+      }
+      if (!currentVideoId || isAlreadySaved(content)) {
+        syncSaveBtnState();
+        return;
+      }
+
+      currentNotes.push({
+        id: makeId("note"),
+        timestampSec: Math.max(0, Math.floor(Number(timestampSec) || 0)),
+        label: "من الشرح الذكي",
+        text: content,
+        createdAt: Date.now(),
+      });
+      await saveCurrentNotes();
+      renderNotesList();
+      syncSaveBtnState();
+    } finally {
+      isSaving = false;
+    }
   });
 
   const copyBtn = document.createElement("button");
@@ -1070,6 +1098,7 @@ function renderNotesList() {
       currentNotes = currentNotes.filter((n) => n.id !== note.id);
       await saveCurrentNotes();
       renderNotesList();
+      renderChatMessages();
     });
 
     header.append(tsBtn, delBtn);
