@@ -68,6 +68,37 @@ yt-ai-companion/
 
 ---
 
+## Backend (`cuetutor-api`)
+
+CueTutor includes a Cloudflare Worker proxy (`cuetutor-api/`) so end users can start studying immediately without entering a Gemini API key:
+
+- **Architecture**: `Chrome Extension → Cloudflare Worker (cuetutor-api) → Gemini / Gemma SSE Streaming API`
+- **Authentication**: Anonymous installation ID (`POST /v1/auth/register`) signed with HMAC-SHA256 (`TOKEN_SECRET`), returning a 30-day Bearer token.
+- **KV Storage (`CUETUTOR_KV`)**: Tracks per-user and per-IP daily quotas (default: 20 free requests/day) and caches full lecture maps (`mode: "map"`) for 7 days so repeated requests return instantly without consuming quota or upstream tokens.
+- **Optional BYOK**: Users who prefer using their own Gemini API key can toggle **«استخدام مفتاحي الخاص (متقدم)»** in the extension settings at any time.
+
+### Local Development
+
+```bash
+cd cuetutor-api
+npm install
+cp .dev.vars.example .dev.vars
+# Put your GEMINI_API_KEY and a random 64-hex TOKEN_SECRET in .dev.vars
+npm run dev
+```
+
+### Deploy to Cloudflare
+
+```bash
+cd cuetutor-api
+npx cf auth login
+npx cf deploy --secrets-file .dev.vars
+```
+
+After deployment, update `DEFAULT_API_BASE_URL` in `yt-ai-companion/config.js` with your deployed `https://cuetutor-api.<subdomain>.workers.dev` URL and reload the extension in `chrome://extensions`.
+
+---
+
 ## Quick Start
 
 1. Clone this repository:

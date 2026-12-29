@@ -4,6 +4,7 @@ import {
   parseTimestamp,
   tryParseQuizJson,
 } from "./aiService.js";
+import { fetchUsage, streamViaProxy } from "./apiClient.js";
 
 // عناصر الواجهة الرئيسية
 const chatBox = document.getElementById("chatBox");
@@ -19,6 +20,9 @@ const settingsPanel = document.getElementById("settingsPanel");
 const apiKeyInput = document.getElementById("apiKeyInput");
 const explainLangSelect = document.getElementById("explainLangSelect");
 const studyLevelSelect = document.getElementById("studyLevelSelect");
+const usageInfo = document.getElementById("usageInfo");
+const useOwnKeyToggle = document.getElementById("useOwnKeyToggle");
+const ownKeySection = document.getElementById("ownKeySection");
 const toggleKeyVisibilityBtn = document.getElementById("toggleKeyVisibilityBtn");
 const saveKeyBtn = document.getElementById("saveKeyBtn");
 const saveStatus = document.getElementById("saveStatus");
@@ -49,6 +53,7 @@ let currentSettings = {
   geminiApiKey: "",
   explainLang: "ar",
   studyLevel: "university",
+  useOwnKey: false,
 };
 let isBusy = false;
 
@@ -93,28 +98,58 @@ function setBusyState(busy) {
 }
 
 // =========================================================================
-// الإعدادات (المفتاح + اللغة + مستوى الشرح)
+// الإعدادات (اللغة + مستوى الشرح + وضع المفتاح الخاص الاختياري)
 // =========================================================================
+function updateUsageDisplay(usage) {
+  if (currentSettings.useOwnKey) {
+    usageInfo.textContent = "وضع المفتاح الخاص مفعّل";
+    return;
+  }
+  if (usage && Number.isFinite(usage.remaining) && Number.isFinite(usage.limit)) {
+    usageInfo.textContent = `المتبقي اليوم: ${usage.remaining} من ${usage.limit}`;
+    return;
+  }
+  usageInfo.textContent = "الخدمة السحابية المجانية مفعّلة";
+}
+
+function syncOwnKeyVisibility() {
+  const enabled = useOwnKeyToggle.checked;
+  ownKeySection.classList.toggle("hidden", !enabled);
+}
+
+async function refreshUsageInfo() {
+  if (currentSettings.useOwnKey) {
+    updateUsageDisplay(null);
+    return;
+  }
+  try {
+    const usage = await fetchUsage();
+    updateUsageDisplay(usage);
+  } catch {
+    updateUsageDisplay(null);
+  }
+}
+
 async function loadSettings() {
   const stored = await chrome.storage.local.get([
     "geminiApiKey",
     "explainLang",
     "studyLevel",
+    "useOwnKey",
   ]);
 
   currentSettings = {
     geminiApiKey: stored.geminiApiKey || "",
     explainLang: stored.explainLang || "ar",
     studyLevel: stored.studyLevel || "university",
+    useOwnKey: Boolean(stored.useOwnKey),
   };
 
   apiKeyInput.value = currentSettings.geminiApiKey;
   explainLangSelect.value = currentSettings.explainLang;
   studyLevelSelect.value = currentSettings.studyLevel;
-
-  if (!currentSettings.geminiApiKey) {
-    settingsPanel.classList.remove("hidden");
-  }
+  useOwnKeyToggle.checked = currentSettings.useOwnKey;
+  syncOwnKeyVisibility();
 }
 
 async function saveSettings() {
@@ -122,9 +157,11 @@ async function saveSettings() {
     geminiApiKey: apiKeyInput.value.trim(),
     explainLang: explainLangSelect.value || "ar",
     studyLevel: studyLevelSelect.value || "university",
+    useOwnKey: useOwnKeyToggle.checked,
   };
 
   await chrome.storage.local.set(currentSettings);
+  await refreshUsageInfo();
   saveStatus.textContent = "تم الحفظ بنجاح";
   setTimeout(() => {
     saveStatus.textContent = "";
@@ -808,12 +845,14 @@ async function handleQuery({
 }) {
   if (isBusy) return;
 
+  const useOwnKey = Boolean(currentSettings.useOwnKey);
   const apiKey = apiKeyInput.value.trim() || currentSettings.geminiApiKey;
-  if (!apiKey) {
+  if (useOwnKey && !apiKey) {
     settingsPanel.classList.remove("hidden");
+    ownKeySection.classList.remove("hidden");
     const errEl = createMessageElement({
       type: "error",
-      text: "الرجاء إدخال مفتاح Gemini API أولاً.",
+      text: "فعّلت «استخدام مفتاحي الخاص»؛ الرجاء إدخال مفتاح Gemini API أو إلغاء التفعيل لاستخدام الخادم المجاني.",
     });
     chatBox.appendChild(errEl);
     chatBox.scrollTop = chatBox.scrollHeight;
@@ -884,22 +923,43 @@ async function handleQuery({
     chatBox.insertBefore(metaEl, aiMsgEl);
 
     const chatHistory = buildChatHistoryForAI();
+    const streamCallback =
+      mode === "quiz"
+        ? undefined
+        : (fullText) => scheduleStreamPaint(fullText);
 
-    const answer = await streamAskAI({
-      apiKey,
-      videoTitle: context.videoTitle,
-      currentTime: context.currentTime,
-      contextText: context.contextText,
-      userQuestion,
-      mode,
-      chatHistory,
-      explainLang: currentSettings.explainLang,
-      studyLevel: currentSettings.studyLevel,
-      onChunk:
-        mode === "quiz"
-          ? undefined
-          : (fullText) => scheduleStreamPaint(fullText),
-    });
+    let answer;
+    if (useOwnKey) {
+      answer = await streamAskAI({
+        apiKey,
+        videoTitle: context.videoTitle,
+        currentTime: context.currentTime,
+        contextText: context.contextText,
+        userQuestion,
+        mode,
+        chatHistory,
+        explainLang: currentSettings.explainLang,
+        studyLevel: currentSettings.studyLevel,
+        onChunk: streamCallback,
+      });
+    } else {
+      const proxyResult = await streamViaProxy({
+        mode,
+        videoId: context.videoId,
+        videoTitle: context.videoTitle,
+        currentTime: context.currentTime,
+        contextText: context.contextText,
+        userQuestion,
+        chatHistory,
+        explainLang: currentSettings.explainLang,
+        studyLevel: currentSettings.studyLevel,
+        onChunk: streamCallback,
+      });
+      answer = proxyResult.text;
+      if (proxyResult.usage) {
+        updateUsageDisplay(proxyResult.usage);
+      }
+    }
 
     let aiRecord;
     if (mode === "quiz") {
@@ -1137,6 +1197,15 @@ toggleKeyVisibilityBtn.addEventListener("click", () => {
   apiKeyInput.type = apiKeyInput.type === "password" ? "text" : "password";
 });
 
+useOwnKeyToggle.addEventListener("change", () => {
+  syncOwnKeyVisibility();
+  if (useOwnKeyToggle.checked) {
+    usageInfo.textContent = "وضع المفتاح الخاص مفعّل";
+  } else {
+    refreshUsageInfo();
+  }
+});
+
 saveKeyBtn.addEventListener("click", saveSettings);
 
 clearChatBtn.addEventListener("click", async () => {
@@ -1236,6 +1305,7 @@ chrome.runtime.onMessage.addListener((message) => {
 async function init() {
   await loadSettings();
   await syncActiveTab(true);
+  refreshUsageInfo().catch(() => {});
 
   const { pendingQuickExplainAt } = await chrome.storage.local.get("pendingQuickExplainAt");
   if (pendingQuickExplainAt && Date.now() - pendingQuickExplainAt < 4000) {

@@ -39,20 +39,6 @@
   </header>
 
   <section id="settingsPanel" class="settings hidden">
-    <div class="settings-header">
-      <label for="apiKeyInput">مفتاح Gemini API</label>
-      <span class="settings-hint">يُحفظ محلياً على جهازك</span>
-    </div>
-    <div class="input-with-toggle">
-      <input type="password" id="apiKeyInput" placeholder="AIzaSy..." dir="ltr" />
-      <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-          <circle cx="12" cy="12" r="3"></circle>
-        </svg>
-      </button>
-    </div>
-
     <div class="settings-grid">
       <div class="settings-field">
         <label for="explainLangSelect">لغة الشرح</label>
@@ -74,6 +60,29 @@
           <option value="university" selected>جامعي (متوازن)</option>
           <option value="advanced">متقدم / مقابلات عمل</option>
         </select>
+      </div>
+    </div>
+
+    <div id="usageInfo" class="usage-info">جاري التحقق من الرصيد اليومي...</div>
+
+    <label class="toggle-row" for="useOwnKeyToggle">
+      <input type="checkbox" id="useOwnKeyToggle" />
+      <span>استخدام مفتاحي الخاص (متقدم)</span>
+    </label>
+
+    <div id="ownKeySection" class="own-key-section hidden">
+      <div class="settings-header">
+        <label for="apiKeyInput">مفتاح Gemini API</label>
+        <span class="settings-hint">يُحفظ محلياً على جهازك</span>
+      </div>
+      <div class="input-with-toggle">
+        <input type="password" id="apiKeyInput" placeholder="AIzaSy..." dir="ltr" />
+        <button id="toggleKeyVisibilityBtn" class="eye-btn" type="button" title="إظهار/إخفاء المفتاح" aria-label="إظهار أو إخفاء المفتاح">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
       </div>
     </div>
 

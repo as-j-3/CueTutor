@@ -242,6 +242,78 @@ function extractTextFromCandidatePayload(obj) {
   return parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("");
 }
 
+// قراءة تدفق SSE القادم من Gemini أو الخادم الوسيط مع خطة احتياطية لـ JSON العادي
+export async function readGeminiSse(response, onChunk) {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const rawData = await response.json();
+    const text = extractTextFromCandidatePayload(rawData) || "";
+    if (text) onChunk?.(text, text);
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let fullText = "";
+  let rawFallback = "";
+
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed || !trimmed.startsWith("data:")) return;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === "[DONE]") return;
+
+    try {
+      const chunkObj = JSON.parse(jsonStr);
+      const delta = extractTextFromCandidatePayload(chunkObj);
+      if (delta) {
+        fullText += delta;
+        onChunk?.(fullText, delta);
+      }
+    } catch {
+      // تجاهل الأسطر الجزئية غير المكتملة
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    const decoded = decoder.decode(value, { stream: true });
+    rawFallback += decoded;
+    buffer += decoded;
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  if (buffer.trim()) {
+    processLine(buffer);
+  }
+
+  // خطة احتياطية إذا أرجع الخادم JSON عادياً بدلاً من SSE
+  if (!fullText && rawFallback.trim()) {
+    try {
+      const parsed = JSON.parse(rawFallback);
+      const candidateArr = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of candidateArr) {
+        const delta = extractTextFromCandidatePayload(item);
+        if (delta) fullText += delta;
+      }
+      if (fullText) {
+        onChunk?.(fullText, fullText);
+      }
+    } catch {
+      // لا يوجد JSON قابل للتحليل
+    }
+  }
+
+  return fullText;
+}
+
 // إرسال الطلب بتدفق لحظي (SSE Streaming) مع تبديل تلقائي بين النماذج المجانية
 export async function streamAskAI({
   apiKey,
@@ -314,72 +386,7 @@ export async function streamAskAI({
     }
 
     // قراءة التدفق (SSE) كلمة بكلمة
-    if (!response.body || typeof response.body.getReader !== "function") {
-      const rawData = await response.json();
-      const text = extractTextFromCandidatePayload(rawData) || "لم يتم استلام رد.";
-      onChunk?.(text, text);
-      return text;
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-    let fullText = "";
-    let rawFallback = "";
-
-    const processLine = (line) => {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("data:")) return;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr || jsonStr === "[DONE]") return;
-
-      try {
-        const chunkObj = JSON.parse(jsonStr);
-        const delta = extractTextFromCandidatePayload(chunkObj);
-        if (delta) {
-          fullText += delta;
-          onChunk?.(fullText, delta);
-        }
-      } catch {
-        // تجاهل الأسطر الجزئية غير المكتملة
-      }
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      const decoded = decoder.decode(value, { stream: true });
-      rawFallback += decoded;
-      buffer += decoded;
-
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        processLine(line);
-      }
-    }
-
-    if (buffer.trim()) {
-      processLine(buffer);
-    }
-
-    // خطة احتياطية إذا أرجع الخادم JSON عادياً بدلاً من SSE
-    if (!fullText && rawFallback.trim()) {
-      try {
-        const parsed = JSON.parse(rawFallback);
-        const candidateArr = Array.isArray(parsed) ? parsed : [parsed];
-        for (const item of candidateArr) {
-          const delta = extractTextFromCandidatePayload(item);
-          if (delta) fullText += delta;
-        }
-        if (fullText) {
-          onChunk?.(fullText, fullText);
-        }
-      } catch {
-        // لا يوجد JSON قابل للتحليل
-      }
-    }
+    const fullText = await readGeminiSse(response, onChunk);
 
     if (fullText) {
       return fullText;

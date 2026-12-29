@@ -3,5 +3,8 @@ Thumbs.db
 desktop.ini
 .env
 .env.*
+.dev.vars
+.cloudflare/
+.wrangler/
 *.zip
 node_modules/
