@@ -10,6 +10,13 @@
   <!-- شريط علوي نظيف ومضغوط -->
   <header class="header">
     <div class="brand">
+      <button id="toggleHistoryBtn" class="icon-btn history-trigger" data-i18n-title="tabHistory" title="السجل" aria-label="السجل" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <line x1="9" y1="4" x2="9" y2="20"></line>
+        </svg>
+        <span id="historyCountBadge" class="mini-badge hidden">0</span>
+      </button>
       <img src="icons/icon48.png" alt="CueTutor" class="brand-logo" />
       <h1 class="brand-name">CueTutor</h1>
     </div>
@@ -54,15 +61,11 @@
     <span id="quotaChip" class="quota-chip" dir="ltr">—</span>
   </div>
 
-  <!-- شريط تبويبات مدمج بأسلوب Segmented Control -->
+  <!-- شريط تبويبات مدمج (المحادثة | ملخصي) -->
   <div class="tabs-shell">
-    <nav class="tabs-bar" aria-label="التنقل الرئيسي">
+    <nav class="tabs-bar two-tabs" aria-label="التنقل الرئيسي">
       <button id="tabChatBtn" class="tab-btn active" type="button">
         <span data-i18n="tabChat">المحادثة</span>
-      </button>
-      <button id="tabHistoryBtn" class="tab-btn" type="button">
-        <span data-i18n="tabHistory">السجل</span>
-        <span id="historyCountBadge" class="badge">0</span>
       </button>
       <button id="tabNotesBtn" class="tab-btn" type="button">
         <span data-i18n="tabNotes">ملخصي</span>
@@ -108,14 +111,27 @@
     </footer>
   </section>
 
-  <!-- عرض سجل المحادثات -->
-  <section id="historyView" class="view-container history-view hidden">
-    <div class="history-toolbar">
-      <span id="historySummaryText" class="history-summary">إجمالي المحادثات: 0</span>
-      <button id="historyNewChatBtn" class="primary-btn" type="button" data-i18n="newChatBtn">+ محادثة جديدة</button>
+  <!-- قائمة السجل الجانبية المنزلقة (بأسلوب ChatGPT) -->
+  <div id="historyBackdrop" class="sheet-backdrop hidden"></div>
+  <aside id="historyDrawer" class="history-drawer hidden" aria-label="السجل">
+    <div class="sheet-header">
+      <div class="drawer-title-wrap">
+        <h2 data-i18n="tabHistory">السجل</h2>
+        <span id="historyDrawerCount" class="badge">0</span>
+      </div>
+      <button id="closeHistoryBtn" class="icon-btn" title="✕" aria-label="Close" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
     </div>
-    <main id="historyList" class="history-list"></main>
-  </section>
+    <div class="drawer-top-action">
+      <button id="historyNewChatBtn" class="primary-btn full-width" type="button" data-i18n="newChatBtn">+ محادثة جديدة</button>
+      <span id="historySummaryText" class="history-summary">إجمالي المحادثات: 0</span>
+    </div>
+    <div id="historyList" class="history-list drawer-list"></div>
+  </aside>
 
   <!-- عرض ملخصي والملاحظات -->
   <section id="notesView" class="view-container notes-view hidden">

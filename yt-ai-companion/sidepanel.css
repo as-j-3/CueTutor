@@ -150,6 +150,28 @@ body {
   color: var(--text-strong);
 }
 
+.history-trigger {
+  position: relative;
+}
+
+.mini-badge {
+  position: absolute;
+  top: -2px;
+  inset-inline-end: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
 /* 2. Implicit Page-Awareness Context Bar */
 .context-bar {
   display: flex;
@@ -220,7 +242,7 @@ body {
 
 .tabs-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   background: var(--segment-bg);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1174,22 +1196,42 @@ pre.code-block code {
   animation-delay: 0.3s;
 }
 
-/* History View */
-.history-view {
-  padding: 8px 12px 12px;
-  gap: 10px;
+/* History Sidebar Drawer (ChatGPT-style) */
+.history-drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  inset-inline-start: 0;
+  width: min(295px, 86vw);
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  animation: slideInStart 0.2s ease-out;
 }
 
-.history-toolbar {
+.drawer-title-wrap {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 7px;
+}
+
+.drawer-top-action {
+  padding: 10px 12px 6px;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
 }
 
+.drawer-list {
+  padding: 4px 12px 14px;
+}
+
 .history-summary {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -1426,6 +1468,32 @@ pre.code-block code {
   from {
     opacity: 0;
     transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slideInStart {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+[dir="ltr"] .history-drawer {
+  animation-name: slideInStartLtr;
+}
+
+@keyframes slideInStartLtr {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
   }
   to {
     opacity: 1;

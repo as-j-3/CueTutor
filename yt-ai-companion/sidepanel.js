@@ -42,14 +42,17 @@ const toggleKeyVisibilityBtn = document.getElementById("toggleKeyVisibilityBtn")
 const saveKeyBtn = document.getElementById("saveKeyBtn");
 const saveStatus = document.getElementById("saveStatus");
 
-// عناصر التبويبات والسجل والملاحظات
+// عناصر التبويبات والسجل الجانبي والملاحظات
 const tabChatBtn = document.getElementById("tabChatBtn");
-const tabHistoryBtn = document.getElementById("tabHistoryBtn");
 const tabNotesBtn = document.getElementById("tabNotesBtn");
 const chatView = document.getElementById("chatView");
-const historyView = document.getElementById("historyView");
 const notesView = document.getElementById("notesView");
+const toggleHistoryBtn = document.getElementById("toggleHistoryBtn");
+const closeHistoryBtn = document.getElementById("closeHistoryBtn");
+const historyBackdrop = document.getElementById("historyBackdrop");
+const historyDrawer = document.getElementById("historyDrawer");
 const historyCountBadge = document.getElementById("historyCountBadge");
+const historyDrawerCount = document.getElementById("historyDrawerCount");
 const historySummaryText = document.getElementById("historySummaryText");
 const historyNewChatBtn = document.getElementById("historyNewChatBtn");
 const historyList = document.getElementById("historyList");
@@ -138,6 +141,7 @@ function updateVideoContextBar() {
 }
 
 function openSettingsSheet() {
+  closeHistoryDrawer();
   settingsBackdrop.classList.remove("hidden");
   settingsPanel.classList.remove("hidden");
 }
@@ -145,6 +149,18 @@ function openSettingsSheet() {
 function closeSettingsSheet() {
   settingsBackdrop.classList.add("hidden");
   settingsPanel.classList.add("hidden");
+}
+
+function openHistoryDrawer() {
+  closeSettingsSheet();
+  renderHistoryList();
+  historyBackdrop.classList.remove("hidden");
+  historyDrawer.classList.remove("hidden");
+}
+
+function closeHistoryDrawer() {
+  historyBackdrop.classList.add("hidden");
+  historyDrawer.classList.add("hidden");
 }
 
 let latestUsage = null;
@@ -369,6 +385,7 @@ async function saveActiveChat(firstQuestionTitle = "") {
 function startNewChat() {
   activeChatId = null;
   sessionMessages = [];
+  closeHistoryDrawer();
   switchTab("chat");
   renderChatMessages();
   renderHistoryList();
@@ -380,6 +397,7 @@ function openChatFromHistory(chatId) {
   if (!found) return;
   activeChatId = found.id;
   sessionMessages = Array.isArray(found.messages) ? [...found.messages] : [];
+  closeHistoryDrawer();
   switchTab("chat");
   renderChatMessages();
   renderHistoryList();
@@ -387,7 +405,9 @@ function openChatFromHistory(chatId) {
 
 function updateHistoryBadge() {
   const count = allChats.length;
-  historyCountBadge.textContent = String(count);
+  historyCountBadge.textContent = count > 99 ? "99+" : String(count);
+  historyCountBadge.classList.toggle("hidden", count === 0);
+  historyDrawerCount.textContent = String(count);
   historySummaryText.textContent = tr("totalChats", { count });
 }
 
@@ -1502,16 +1522,10 @@ async function exportNotesAsPdf() {
 // =========================================================================
 function switchTab(tabName) {
   const isChat = tabName === "chat";
-  const isHistory = tabName === "history";
-  const isNotes = tabName === "notes";
-
   tabChatBtn.classList.toggle("active", isChat);
-  tabHistoryBtn.classList.toggle("active", isHistory);
-  tabNotesBtn.classList.toggle("active", isNotes);
-
+  tabNotesBtn.classList.toggle("active", !isChat);
   chatView.classList.toggle("hidden", !isChat);
-  historyView.classList.toggle("hidden", !isHistory);
-  notesView.classList.toggle("hidden", !isNotes);
+  notesView.classList.toggle("hidden", isChat);
 }
 
 function autoResizeInput() {
@@ -1532,11 +1546,17 @@ chatBox.addEventListener("click", handleTimestampClick);
 notesList.addEventListener("click", handleTimestampClick);
 
 tabChatBtn.addEventListener("click", () => switchTab("chat"));
-tabHistoryBtn.addEventListener("click", () => {
-  renderHistoryList();
-  switchTab("history");
-});
 tabNotesBtn.addEventListener("click", () => switchTab("notes"));
+
+toggleHistoryBtn.addEventListener("click", () => {
+  if (historyDrawer.classList.contains("hidden")) {
+    openHistoryDrawer();
+  } else {
+    closeHistoryDrawer();
+  }
+});
+closeHistoryBtn.addEventListener("click", closeHistoryDrawer);
+historyBackdrop.addEventListener("click", closeHistoryDrawer);
 
 newChatBtn.addEventListener("click", startNewChat);
 historyNewChatBtn.addEventListener("click", startNewChat);
@@ -1553,8 +1573,9 @@ toggleSettingsBtn.addEventListener("click", () => {
 closeSettingsBtn.addEventListener("click", closeSettingsSheet);
 settingsBackdrop.addEventListener("click", closeSettingsSheet);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !settingsPanel.classList.contains("hidden")) {
-    closeSettingsSheet();
+  if (e.key === "Escape") {
+    if (!settingsPanel.classList.contains("hidden")) closeSettingsSheet();
+    if (!historyDrawer.classList.contains("hidden")) closeHistoryDrawer();
   }
 });
 
