@@ -1,202 +1,1111 @@
-import { askAI, formatTime } from "./aiService.js";
+import {
+  streamAskAI,
+  formatTime,
+  parseTimestamp,
+  tryParseQuizJson,
+} from "./aiService.js";
 
+// عناصر الواجهة الرئيسية
 const chatBox = document.getElementById("chatBox");
 const questionInput = document.getElementById("questionInput");
 const sendBtn = document.getElementById("sendBtn");
 const explainRecentBtn = document.getElementById("explainRecentBtn");
+const modeMapBtn = document.getElementById("modeMapBtn");
+const modeQuizBtn = document.getElementById("modeQuizBtn");
+const modeExampleBtn = document.getElementById("modeExampleBtn");
+const clearChatBtn = document.getElementById("clearChatBtn");
 const toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
 const settingsPanel = document.getElementById("settingsPanel");
 const apiKeyInput = document.getElementById("apiKeyInput");
+const explainLangSelect = document.getElementById("explainLangSelect");
+const studyLevelSelect = document.getElementById("studyLevelSelect");
 const toggleKeyVisibilityBtn = document.getElementById("toggleKeyVisibilityBtn");
 const saveKeyBtn = document.getElementById("saveKeyBtn");
 const saveStatus = document.getElementById("saveStatus");
 
-// تحميل مفتاح الـ API المحفوظ عند فتح اللوحة
-async function loadApiKey() {
-  const { geminiApiKey } = await chrome.storage.local.get("geminiApiKey");
-  if (geminiApiKey) {
-    apiKeyInput.value = geminiApiKey;
-  } else {
-    settingsPanel.classList.remove("hidden");
-  }
-  return geminiApiKey;
+// عناصر التبويبات والملاحظات
+const tabChatBtn = document.getElementById("tabChatBtn");
+const tabNotesBtn = document.getElementById("tabNotesBtn");
+const chatView = document.getElementById("chatView");
+const notesView = document.getElementById("notesView");
+const notesCountBadge = document.getElementById("notesCountBadge");
+const customNoteInput = document.getElementById("customNoteInput");
+const addCustomNoteBtn = document.getElementById("addCustomNoteBtn");
+const exportMdBtn = document.getElementById("exportMdBtn");
+const exportPdfBtn = document.getElementById("exportPdfBtn");
+const notesList = document.getElementById("notesList");
+
+const MAX_SESSION_MESSAGES = 30;
+const MAX_STORED_SESSIONS = 25;
+const CONTENT_SCRIPT_VERSION = 4;
+
+// حالة الجلسة الحالية
+let currentVideoId = null;
+let currentVideoTitle = "";
+let currentVideoUrl = "";
+let sessionMessages = []; // Array<{ id, role, type, text, quizData, timestampSec, metaText }>
+let currentNotes = []; // Array<{ id, timestampSec, label, text, createdAt }>
+let currentSettings = {
+  geminiApiKey: "",
+  explainLang: "ar",
+  studyLevel: "university",
+};
+let isBusy = false;
+
+// =========================================================================
+// أدوات مساعدة عامة
+// =========================================================================
+function makeId(prefix = "id") {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// تحويل النص مع تنسيق آمن للـ Markdown البسيط (عريض وكود مضمن)
-function renderFormattedText(container, text) {
-  container.textContent = "";
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+function extractVideoIdFromUrl(url) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname.includes("youtube.com")) return null;
+
+    const v = parsed.searchParams.get("v");
+    if (v) return v;
+
+    const shortsMatch = parsed.pathname.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
+    return shortsMatch ? shortsMatch[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildWatchUrlWithTime(videoId, seconds = 0) {
+  if (!videoId) return "";
+  const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+  return sec > 0
+    ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${sec}s`
+    : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+}
+
+function setBusyState(busy) {
+  isBusy = busy;
+  sendBtn.disabled = busy;
+  explainRecentBtn.disabled = busy;
+  modeMapBtn.disabled = busy;
+  modeQuizBtn.disabled = busy;
+  modeExampleBtn.disabled = busy;
+}
+
+// =========================================================================
+// الإعدادات (المفتاح + اللغة + مستوى الشرح)
+// =========================================================================
+async function loadSettings() {
+  const stored = await chrome.storage.local.get([
+    "geminiApiKey",
+    "explainLang",
+    "studyLevel",
+  ]);
+
+  currentSettings = {
+    geminiApiKey: stored.geminiApiKey || "",
+    explainLang: stored.explainLang || "ar",
+    studyLevel: stored.studyLevel || "university",
+  };
+
+  apiKeyInput.value = currentSettings.geminiApiKey;
+  explainLangSelect.value = currentSettings.explainLang;
+  studyLevelSelect.value = currentSettings.studyLevel;
+
+  if (!currentSettings.geminiApiKey) {
+    settingsPanel.classList.remove("hidden");
+  }
+}
+
+async function saveSettings() {
+  currentSettings = {
+    geminiApiKey: apiKeyInput.value.trim(),
+    explainLang: explainLangSelect.value || "ar",
+    studyLevel: studyLevelSelect.value || "university",
+  };
+
+  await chrome.storage.local.set(currentSettings);
+  saveStatus.textContent = "تم الحفظ بنجاح";
+  setTimeout(() => {
+    saveStatus.textContent = "";
+    settingsPanel.classList.add("hidden");
+  }, 1100);
+}
+
+// =========================================================================
+// إدارة التخزين لكل فيديو وتنظيف الجلسات القديمة
+// =========================================================================
+async function pruneOldSessionsIfNeeded() {
+  try {
+    const all = await chrome.storage.local.get(null);
+    const sessionEntries = Object.entries(all)
+      .filter(([key]) => key.startsWith("session_"))
+      .map(([key, value]) => ({
+        key,
+        videoId: key.slice("session_".length),
+        updatedAt: value?.updatedAt || 0,
+      }));
+
+    if (sessionEntries.length <= MAX_STORED_SESSIONS) return;
+
+    sessionEntries.sort((a, b) => a.updatedAt - b.updatedAt);
+    const toRemove = sessionEntries
+      .slice(0, sessionEntries.length - MAX_STORED_SESSIONS)
+      .map((entry) => entry.key);
+
+    if (toRemove.length > 0) {
+      await chrome.storage.local.remove(toRemove);
+    }
+  } catch {
+    // تجاهل أخطاء التنظيف غير الحرجة
+  }
+}
+
+async function saveCurrentSession() {
+  if (!currentVideoId) return;
+  const trimmed = sessionMessages.slice(-MAX_SESSION_MESSAGES);
+  sessionMessages = trimmed;
+
+  await chrome.storage.local.set({
+    [`session_${currentVideoId}`]: {
+      messages: trimmed,
+      updatedAt: Date.now(),
+    },
+    [`meta_${currentVideoId}`]: {
+      videoId: currentVideoId,
+      title: currentVideoTitle || "محاضرة يوتيوب",
+      url: currentVideoUrl || buildWatchUrlWithTime(currentVideoId, 0),
+      updatedAt: Date.now(),
+    },
+  });
+
+  await pruneOldSessionsIfNeeded();
+}
+
+async function saveCurrentNotes() {
+  if (!currentVideoId) return;
+  await chrome.storage.local.set({
+    [`notes_${currentVideoId}`]: currentNotes,
+    [`meta_${currentVideoId}`]: {
+      videoId: currentVideoId,
+      title: currentVideoTitle || "محاضرة يوتيوب",
+      url: currentVideoUrl || buildWatchUrlWithTime(currentVideoId, 0),
+      updatedAt: Date.now(),
+    },
+  });
+  updateNotesBadge();
+}
+
+async function loadVideoState(videoId, tabTitle = "", tabUrl = "") {
+  if (!videoId) {
+    currentVideoId = null;
+    currentVideoTitle = "";
+    currentVideoUrl = "";
+    sessionMessages = [];
+    currentNotes = [];
+    renderChatMessages();
+    renderNotesList();
+    updateNotesBadge();
+    return;
+  }
+
+  currentVideoId = videoId;
+  currentVideoTitle = (tabTitle || "").replace(/^\(\d+\)\s*/, "").replace(/\s*-\s*YouTube$/i, "").trim();
+  currentVideoUrl = tabUrl || buildWatchUrlWithTime(videoId, 0);
+
+  const keys = [`session_${videoId}`, `notes_${videoId}`, `meta_${videoId}`];
+  const stored = await chrome.storage.local.get(keys);
+
+  const rawSession = stored[`session_${videoId}`];
+  sessionMessages = Array.isArray(rawSession?.messages)
+    ? rawSession.messages
+    : Array.isArray(rawSession)
+      ? rawSession
+      : [];
+
+  currentNotes = Array.isArray(stored[`notes_${videoId}`])
+    ? stored[`notes_${videoId}`]
+    : [];
+
+  if (!currentVideoTitle && stored[`meta_${videoId}`]?.title) {
+    currentVideoTitle = stored[`meta_${videoId}`].title;
+  }
+
+  renderChatMessages();
+  renderNotesList();
+  updateNotesBadge();
+}
+
+async function syncActiveTab(force = false) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const nextVideoId = extractVideoIdFromUrl(tab?.url || "");
+    if (!force && nextVideoId === currentVideoId) {
+      if (tab?.title && !currentVideoTitle) {
+        currentVideoTitle = tab.title.replace(/^\(\d+\)\s*/, "").replace(/\s*-\s*YouTube$/i, "").trim();
+      }
+      return;
+    }
+    await loadVideoState(nextVideoId, tab?.title || "", tab?.url || "");
+  } catch {
+    // تجاهل في حال عدم توفر صلاحية التبويب مؤقتاً
+  }
+}
+
+// =========================================================================
+// التواصل مع content.js في سياق الصفحة الرئيسي (MAIN)
+// =========================================================================
+async function ensureContentScriptReady(tabId) {
+  const [check] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: "MAIN",
+    func: (expectedVer) =>
+      window.__ytAiCompanionVersion === expectedVer &&
+      typeof window.__ytAiGetVideoContext === "function",
+    args: [CONTENT_SCRIPT_VERSION],
+  });
+
+  if (!check?.result) {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      files: ["content.js"],
+    });
+  }
+}
+
+async function fetchActiveVideoContext({
+  pauseVideo = false,
+  secondsBack = 60,
+  secondsForward = 8,
+  mode = "moment",
+} = {}) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const videoId = extractVideoIdFromUrl(tab?.url || "");
+
+  if (!tab || !videoId) {
+    throw new Error("افتحي صفحة فيديو على يوتيوب أولاً.");
+  }
+
+  let response = null;
+  try {
+    await ensureContentScriptReady(tab.id);
+    const [execRes] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      func: (opts) => window.__ytAiGetVideoContext(opts),
+      args: [{ pauseVideo, secondsBack, secondsForward, mode }],
+    });
+    response = execRes?.result;
+  } catch {
+    throw new Error("تعذر الاتصال بصفحة اليوتيوب. تأكدي من فتح الفيديو ثم حاولي مرة أخرى.");
+  }
+
+  if (!response) {
+    throw new Error("لم يتم استلام استجابة من صفحة اليوتيوب.");
+  }
+  if (response.error) {
+    throw new Error(response.error);
+  }
+
+  // مزامنة معرف الفيديو وعنوانه إذا تغير التبويب أو التنقل الداخلي (SPA)
+  if (response.videoId && response.videoId !== currentVideoId) {
+    await loadVideoState(response.videoId, response.videoTitle, tab.url);
+  } else if (response.videoTitle) {
+    currentVideoTitle = response.videoTitle;
+    currentVideoUrl = tab.url || buildWatchUrlWithTime(currentVideoId, 0);
+  }
+
+  return response;
+}
+
+async function fetchActiveVideoMetaFast() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const videoId = extractVideoIdFromUrl(tab?.url || "");
+  if (!tab || !videoId) return null;
+
+  try {
+    await ensureContentScriptReady(tab.id);
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      func: () =>
+        typeof window.__ytAiGetActiveVideoMeta === "function"
+          ? window.__ytAiGetActiveVideoMeta()
+          : null,
+    });
+    return res?.result || { videoId, videoTitle: currentVideoTitle, currentTime: 0 };
+  } catch {
+    return { videoId, videoTitle: currentVideoTitle, currentTime: 0 };
+  }
+}
+
+async function seekVideoTo(seconds) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const videoId = extractVideoIdFromUrl(tab?.url || "");
+  if (!tab || !videoId) return;
+
+  try {
+    await ensureContentScriptReady(tab.id);
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      func: (sec) => {
+        if (typeof window.__ytAiSeekTo === "function") {
+          return window.__ytAiSeekTo(sec);
+        }
+        const video = document.querySelector("video");
+        if (video) video.currentTime = Math.max(0, sec);
+        return { ok: Boolean(video) };
+      },
+      args: [seconds],
+    });
+  } catch {
+    // تجاهل في حال إغلاق تبويب يوتيوب
+  }
+}
+
+// =========================================================================
+// عرض Markdown الغني + التوقيتات التفاعلية القابلة للنقر (بدون innerHTML غير آمن)
+// =========================================================================
+function appendInlineFormatted(target, text) {
+  const tokenPattern =
+    /(\*\*[^*]+\*\*|`[^`]+`|\[?\b\d{1,2}:\d{2}(?::\d{2})?\b\]?)/g;
   let lastIndex = 0;
 
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(tokenPattern)) {
     const idx = match.index ?? 0;
     if (idx > lastIndex) {
-      container.appendChild(document.createTextNode(text.slice(lastIndex, idx)));
+      target.appendChild(document.createTextNode(text.slice(lastIndex, idx)));
     }
 
     const token = match[0];
     if (token.startsWith("**") && token.endsWith("**")) {
       const strong = document.createElement("strong");
-      strong.textContent = token.slice(2, -2);
-      container.appendChild(strong);
+      appendInlineFormatted(strong, token.slice(2, -2));
+      target.appendChild(strong);
     } else if (token.startsWith("`") && token.endsWith("`")) {
       const code = document.createElement("code");
       code.textContent = token.slice(1, -1);
-      container.appendChild(code);
+      target.appendChild(code);
+    } else {
+      const cleanTs = token.replace(/[\[\]]/g, "");
+      const seconds = parseTimestamp(cleanTs);
+      if (seconds !== null) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "ts-chip";
+        chip.dataset.seconds = String(seconds);
+        chip.title = `انتقل إلى ${formatTime(seconds)}`;
+        chip.textContent = `▶ ${cleanTs}`;
+        target.appendChild(chip);
+      } else {
+        target.appendChild(document.createTextNode(token));
+      }
     }
 
     lastIndex = idx + token.length;
   }
 
   if (lastIndex < text.length) {
-    container.appendChild(document.createTextNode(text.slice(lastIndex)));
+    target.appendChild(document.createTextNode(text.slice(lastIndex)));
   }
 }
 
-// إنشاء عنصر رسالة وإضافته إلى المحادثة
-function createMessageElement(text, type) {
-  const div = document.createElement("div");
-  div.className = `msg ${type}`;
+function renderTextBlockLines(container, blockText) {
+  const lines = blockText.split("\n");
+  let paraBuffer = [];
 
-  if (type === "meta") {
-    div.textContent = text;
+  const flushPara = () => {
+    if (paraBuffer.length === 0) return;
+    const p = document.createElement("p");
+    p.className = "msg-para";
+    appendInlineFormatted(p, paraBuffer.join("\n"));
+    container.appendChild(p);
+    paraBuffer = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushPara();
+      continue;
+    }
+
+    // عنوان (# أو ## أو ###)
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushPara();
+      const h = document.createElement("h4");
+      h.className = "msg-heading";
+      appendInlineFormatted(h, headingMatch[1]);
+      container.appendChild(h);
+      continue;
+    }
+
+    // عنصر قائمة نقطية
+    const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      flushPara();
+      const row = document.createElement("div");
+      row.className = "msg-list-item";
+      const marker = document.createElement("span");
+      marker.className = "msg-list-marker";
+      marker.textContent = "•";
+      const content = document.createElement("span");
+      content.className = "msg-list-text";
+      appendInlineFormatted(content, bulletMatch[1]);
+      row.append(marker, content);
+      container.appendChild(row);
+      continue;
+    }
+
+    // عنصر قائمة مرقمة
+    const numMatch = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
+    if (numMatch) {
+      flushPara();
+      const row = document.createElement("div");
+      row.className = "msg-list-item";
+      const marker = document.createElement("span");
+      marker.className = "msg-list-marker";
+      marker.textContent = `${numMatch[1]}.`;
+      const content = document.createElement("span");
+      content.className = "msg-list-text";
+      appendInlineFormatted(content, numMatch[2]);
+      row.append(marker, content);
+      container.appendChild(row);
+      continue;
+    }
+
+    paraBuffer.push(rawLine);
+  }
+
+  flushPara();
+}
+
+function renderRichContent(container, text) {
+  container.textContent = "";
+  const safeText = String(text || "");
+  const codeBlockPattern = /```(?:[a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g;
+  let lastIndex = 0;
+
+  for (const match of safeText.matchAll(codeBlockPattern)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      renderTextBlockLines(container, safeText.slice(lastIndex, idx));
+    }
+
+    const pre = document.createElement("pre");
+    pre.className = "code-block";
+    const code = document.createElement("code");
+    code.textContent = (match[1] || "").replace(/\n$/, "");
+    pre.appendChild(code);
+    container.appendChild(pre);
+
+    lastIndex = idx + match[0].length;
+  }
+
+  if (lastIndex < safeText.length) {
+    renderTextBlockLines(container, safeText.slice(lastIndex));
+  }
+}
+
+// =========================================================================
+// عرض بطاقة الاختبار التفاعلي (Quiz Widget)
+// =========================================================================
+function renderQuizWidget(container, quizObj) {
+  container.textContent = "";
+
+  const card = document.createElement("div");
+  card.className = "quiz-card";
+
+  const header = document.createElement("div");
+  header.className = "quiz-header";
+
+  const title = document.createElement("h4");
+  title.className = "quiz-title";
+  title.textContent = quizObj.title || "اختبار سريع";
+
+  const scoreBadge = document.createElement("span");
+  scoreBadge.className = "quiz-score";
+
+  let answeredCount = 0;
+  let correctCount = 0;
+  const totalCount = quizObj.questions.length;
+  scoreBadge.textContent = `0 / ${totalCount}`;
+
+  header.append(title, scoreBadge);
+  card.appendChild(header);
+
+  quizObj.questions.forEach((q, qIndex) => {
+    const qBox = document.createElement("div");
+    qBox.className = "quiz-q";
+
+    const qText = document.createElement("div");
+    qText.className = "quiz-q-text";
+    qText.textContent = `${qIndex + 1}. ${q.question}`;
+    qBox.appendChild(qText);
+
+    const optsWrap = document.createElement("div");
+    optsWrap.className = "quiz-options";
+
+    const expBox = document.createElement("div");
+    expBox.className = "quiz-exp hidden";
+
+    const optionButtons = q.options.map((optText, optIndex) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "quiz-opt";
+      btn.textContent = optText;
+
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        optionButtons.forEach((b) => (b.disabled = true));
+
+        answeredCount++;
+        const isCorrect = optIndex === q.correctIndex;
+        if (isCorrect) {
+          correctCount++;
+          btn.classList.add("correct");
+        } else {
+          btn.classList.add("wrong");
+          optionButtons[q.correctIndex]?.classList.add("correct");
+        }
+
+        scoreBadge.textContent = `النتيجة: ${correctCount} / ${totalCount}`;
+
+        expBox.textContent = "";
+        if (q.explanation) {
+          appendInlineFormatted(expBox, q.explanation);
+        }
+        if (q.timestamp) {
+          const sec = parseTimestamp(q.timestamp);
+          if (sec !== null) {
+            expBox.appendChild(document.createTextNode(" "));
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "ts-chip";
+            chip.dataset.seconds = String(sec);
+            chip.textContent = `▶ ${q.timestamp}`;
+            expBox.appendChild(chip);
+          }
+        }
+        if (expBox.childNodes.length > 0) {
+          expBox.classList.remove("hidden");
+        }
+      });
+
+      optsWrap.appendChild(btn);
+      return btn;
+    });
+
+    qBox.append(optsWrap, expBox);
+    card.appendChild(qBox);
+  });
+
+  container.appendChild(card);
+}
+
+// تحويل بيانات الاختبار لنص Markdown نظيف عند الحفظ أو النسخ
+function quizObjectToText(quizObj) {
+  if (!quizObj?.questions?.length) return "";
+  const lines = [`### ${quizObj.title || "اختبار سريع"}`];
+  quizObj.questions.forEach((q, idx) => {
+    lines.push(`${idx + 1}. **${q.question}**`);
+    q.options.forEach((opt, oIdx) => {
+      const mark = oIdx === q.correctIndex ? "✅" : "-";
+      lines.push(`   ${mark} ${opt}`);
+    });
+    if (q.explanation) {
+      const ts = q.timestamp ? ` [${q.timestamp}]` : "";
+      lines.push(`   التوضيح: ${q.explanation}${ts}`);
+    }
+  });
+  return lines.join("\n");
+}
+
+// =========================================================================
+// إنشاء وعرض رسائل المحادثة
+// =========================================================================
+function appendMessageActions(msgEl, { getText, timestampSec = 0 }) {
+  const existing = msgEl.querySelector(".msg-actions");
+  if (existing) existing.remove();
+
+  const bar = document.createElement("div");
+  bar.className = "msg-actions";
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "msg-action-btn";
+  saveBtn.textContent = "📌 حفظ في ملخصي";
+
+  saveBtn.addEventListener("click", async () => {
+    const content = (getText() || "").trim();
+    if (!content) return;
+    if (!currentVideoId) {
+      await syncActiveTab(true);
+    }
+    if (!currentVideoId) return;
+
+    currentNotes.push({
+      id: makeId("note"),
+      timestampSec: Math.max(0, Math.floor(Number(timestampSec) || 0)),
+      label: "من الشرح الذكي",
+      text: content,
+      createdAt: Date.now(),
+    });
+    await saveCurrentNotes();
+    renderNotesList();
+
+    saveBtn.textContent = "✓ محفوظ";
+    saveBtn.classList.add("saved");
+    setTimeout(() => {
+      saveBtn.textContent = "📌 حفظ في ملخصي";
+      saveBtn.classList.remove("saved");
+    }, 1800);
+  });
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "msg-action-btn";
+  copyBtn.textContent = "📋 نسخ";
+
+  copyBtn.addEventListener("click", async () => {
+    const content = (getText() || "").trim();
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+      copyBtn.textContent = "✓ تم النسخ";
+      setTimeout(() => {
+        copyBtn.textContent = "📋 نسخ";
+      }, 1500);
+    } catch {
+      copyBtn.textContent = "تعذر النسخ";
+    }
+  });
+
+  bar.append(saveBtn, copyBtn);
+  msgEl.appendChild(bar);
+}
+
+function createWelcomeMessage() {
+  const div = document.createElement("div");
+  div.className = "msg ai";
+  const body = document.createElement("div");
+  body.className = "msg-body";
+  renderRichContent(
+    body,
+    "أهلاً! افتحي أي فيديو يوتيوب واضغطي الزر بالأعلى أو استخدمي الاختصار `Alt+Q` للشرح الفوري."
+  );
+  div.appendChild(body);
+  return div;
+}
+
+function createMessageElement(msgObj) {
+  const div = document.createElement("div");
+  div.className = `msg ${msgObj.type || "ai"}`;
+
+  if (msgObj.type === "meta") {
+    div.textContent = msgObj.text || "";
     return div;
   }
 
   const body = document.createElement("div");
   body.className = "msg-body";
-  renderFormattedText(body, text);
+
+  if (msgObj.quizData) {
+    renderQuizWidget(body, msgObj.quizData);
+    div.appendChild(body);
+    appendMessageActions(div, {
+      getText: () => quizObjectToText(msgObj.quizData),
+      timestampSec: msgObj.timestampSec || 0,
+    });
+    return div;
+  }
+
+  renderRichContent(body, msgObj.text || "");
   div.appendChild(body);
+
+  if (msgObj.type === "ai") {
+    appendMessageActions(div, {
+      getText: () => msgObj.text || "",
+      timestampSec: msgObj.timestampSec || 0,
+    });
+  }
+
   return div;
 }
 
-function appendMessage(text, type) {
-  const div = createMessageElement(text, type);
-  chatBox.appendChild(div);
+function renderChatMessages() {
+  chatBox.textContent = "";
+  if (sessionMessages.length === 0) {
+    chatBox.appendChild(createWelcomeMessage());
+    return;
+  }
+
+  for (const msg of sessionMessages) {
+    if (msg.metaText) {
+      const metaEl = createMessageElement({ type: "meta", text: msg.metaText });
+      chatBox.appendChild(metaEl);
+    }
+    chatBox.appendChild(createMessageElement(msg));
+  }
   chatBox.scrollTop = chatBox.scrollHeight;
-  return div;
 }
 
-function createLoadingMessage() {
+function createLoadingMessage(labelText = "") {
   const div = document.createElement("div");
   div.className = "msg ai";
 
   const body = document.createElement("div");
   body.className = "msg-body";
 
+  const wrap = document.createElement("div");
+  wrap.className = "loading-wrap";
+
   const dots = document.createElement("div");
   dots.className = "loading-dots";
   dots.setAttribute("aria-label", "جاري التحليل");
-  dots.innerHTML = "<span></span><span></span><span></span>";
+  dots.append(
+    document.createElement("span"),
+    document.createElement("span"),
+    document.createElement("span")
+  );
 
-  body.appendChild(dots);
+  wrap.appendChild(dots);
+  if (labelText) {
+    const label = document.createElement("span");
+    label.textContent = labelText;
+    wrap.appendChild(label);
+  }
+
+  body.appendChild(wrap);
   div.appendChild(body);
   chatBox.appendChild(div);
   chatBox.scrollTop = chatBox.scrollHeight;
   return div;
 }
 
-function setMessageContent(msgEl, text, type = "ai") {
-  msgEl.className = `msg ${type}`;
-  const body = msgEl.querySelector(".msg-body") || msgEl;
-  renderFormattedText(body, text);
-  chatBox.scrollTop = chatBox.scrollHeight;
+// =========================================================================
+// تنفيذ الطلب مع البث اللحظي (Streaming) وحفظ السجل لكل فيديو
+// =========================================================================
+function buildChatHistoryForAI() {
+  return sessionMessages
+    .filter((m) => (m.role === "user" || m.role === "model") && (m.text || m.quizData))
+    .slice(-6)
+    .map((m) => ({
+      role: m.role,
+      text: m.quizData ? quizObjectToText(m.quizData) : m.text,
+    }));
 }
 
-// إرسال رسالة إلى content script مع حقن تلقائي إذا لم يكن محقوناً بعد
-function sendMessageToTab(tabId, payload) {
-  return new Promise((resolve, reject) => {
-    chrome.tabs.sendMessage(tabId, payload, (response) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      resolve(response);
-    });
-  });
-}
+async function handleQuery({
+  userQuestion = "",
+  displayQuestion = "",
+  mode = "chat",
+  pauseVideo = false,
+  secondsBack = 60,
+}) {
+  if (isBusy) return;
 
-// جلب سياق الفيديو من التبويب النشط في يوتيوب
-async function fetchActiveVideoContext(pauseVideo = false, secondsBack = 60) {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-
-  const isYouTubeVideo =
-    tab?.url &&
-    (tab.url.includes("youtube.com/watch") || tab.url.includes("youtube.com/shorts/"));
-
-  if (!tab || !isYouTubeVideo) {
-    throw new Error("افتحي صفحة فيديو على يوتيوب أولاً.");
-  }
-
-  const payload = { action: "GET_VIDEO_CONTEXT", pauseVideo, secondsBack };
-  let response;
-
-  try {
-    response = await sendMessageToTab(tab.id, payload);
-  } catch {
-    // إذا كانت الصفحة مفتوحة قبل تثبيت/تحديث الإضافة، نحقن content.js تلقائياً
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: ["content.js"],
-      });
-      response = await sendMessageToTab(tab.id, payload);
-    } catch {
-      throw new Error("تعذر الاتصال بصفحة اليوتيوب. تأكدي من فتح الفيديو ثم حاولي مرة أخرى.");
-    }
-  }
-
-  if (response?.error) {
-    throw new Error(response.error);
-  }
-
-  return response;
-}
-
-// تنفيذ طلب الشرح أو الإجابة مع ربطه بتوقيت الفيديو
-async function handleQuery({ userQuestion, pauseVideo, secondsBack }) {
-  const apiKey = apiKeyInput.value.trim();
+  const apiKey = apiKeyInput.value.trim() || currentSettings.geminiApiKey;
   if (!apiKey) {
     settingsPanel.classList.remove("hidden");
-    appendMessage("الرجاء إدخال مفتاح Gemini API أولاً.", "error");
+    const errEl = createMessageElement({
+      type: "error",
+      text: "الرجاء إدخال مفتاح Gemini API أولاً.",
+    });
+    chatBox.appendChild(errEl);
+    chatBox.scrollTop = chatBox.scrollHeight;
     return;
   }
 
-  sendBtn.disabled = true;
-  explainRecentBtn.disabled = true;
+  // التأكد أن التبويب المعروض في الواجهة
+  switchTab("chat");
+  setBusyState(true);
 
-  appendMessage(userQuestion, "user");
-  const loadingMsg = createLoadingMessage();
+  const visibleQuestion = displayQuestion || userQuestion;
+  const userMsgObj = {
+    id: makeId("u"),
+    role: "user",
+    type: "user",
+    text: visibleQuestion,
+  };
+
+  // إزالة رسالة الترحيب الافتراضية عند أول سؤال حقيقي
+  if (sessionMessages.length === 0) {
+    chatBox.textContent = "";
+  }
+
+  chatBox.appendChild(createMessageElement(userMsgObj));
+
+  const loadingText =
+    mode === "quiz"
+      ? "جاري إعداد اختبار تفاعلي من آخر 5 دقائق..."
+      : mode === "map"
+        ? "جاري قراءة خريطة المحاضرة الكاملة..."
+        : "";
+  const aiMsgEl = createLoadingMessage(loadingText);
+  const aiBody = aiMsgEl.querySelector(".msg-body");
+
+  let rafPending = false;
+  let latestStreamText = "";
+  const scheduleStreamPaint = (fullText) => {
+    latestStreamText = fullText;
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      renderRichContent(aiBody, latestStreamText);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    });
+  };
 
   try {
-    const context = await fetchActiveVideoContext(pauseVideo, secondsBack);
+    const context = await fetchActiveVideoContext({
+      pauseVideo,
+      secondsBack,
+      secondsForward: 8,
+      mode: mode === "map" ? "full" : "moment",
+    });
 
     if (!context.contextText) {
-      setMessageContent(loadingMsg, "لا يوجد نص مسجّل في هذا التوقيت من الفيديو.", "error");
+      aiMsgEl.className = "msg error";
+      renderRichContent(aiBody, "لا يوجد نص مسجّل في هذا التوقيت من الفيديو.");
       return;
     }
 
-    const metaEl = createMessageElement(
-      `تم التقاط السياق عند الدقيقة ${formatTime(context.currentTime)}`,
-      "meta"
-    );
-    chatBox.insertBefore(metaEl, loadingMsg);
+    const metaLabel =
+      mode === "map"
+        ? `تم التقاط خريطة الفيديو الكامل (${context.duration ? formatTime(context.duration) : formatTime(context.currentTime)})`
+        : `تم التقاط السياق عند الدقيقة ${formatTime(context.currentTime)}`;
 
-    const answer = await askAI({
+    const metaEl = createMessageElement({ type: "meta", text: metaLabel });
+    chatBox.insertBefore(metaEl, aiMsgEl);
+
+    const chatHistory = buildChatHistoryForAI();
+
+    const answer = await streamAskAI({
       apiKey,
       videoTitle: context.videoTitle,
       currentTime: context.currentTime,
       contextText: context.contextText,
       userQuestion,
+      mode,
+      chatHistory,
+      explainLang: currentSettings.explainLang,
+      studyLevel: currentSettings.studyLevel,
+      onChunk:
+        mode === "quiz"
+          ? undefined
+          : (fullText) => scheduleStreamPaint(fullText),
     });
 
-    setMessageContent(loadingMsg, answer, "ai");
+    let aiRecord;
+    if (mode === "quiz") {
+      const quizObj = tryParseQuizJson(answer);
+      if (quizObj) {
+        renderQuizWidget(aiBody, quizObj);
+        aiRecord = {
+          id: makeId("ai"),
+          role: "model",
+          type: "ai",
+          text: "",
+          quizData: quizObj,
+          timestampSec: context.currentTime,
+          metaText: metaLabel,
+        };
+        appendMessageActions(aiMsgEl, {
+          getText: () => quizObjectToText(quizObj),
+          timestampSec: context.currentTime,
+        });
+      } else {
+        renderRichContent(aiBody, answer);
+        aiRecord = {
+          id: makeId("ai"),
+          role: "model",
+          type: "ai",
+          text: answer,
+          timestampSec: context.currentTime,
+          metaText: metaLabel,
+        };
+        appendMessageActions(aiMsgEl, {
+          getText: () => answer,
+          timestampSec: context.currentTime,
+        });
+      }
+    } else {
+      // رسم نهائي مؤكد بعد اكتمال التدفق
+      latestStreamText = answer;
+      renderRichContent(aiBody, answer);
+      aiRecord = {
+        id: makeId("ai"),
+        role: "model",
+        type: "ai",
+        text: answer,
+        timestampSec: context.currentTime,
+        metaText: metaLabel,
+      };
+      appendMessageActions(aiMsgEl, {
+        getText: () => answer,
+        timestampSec: context.currentTime,
+      });
+    }
+
+    sessionMessages.push(userMsgObj, aiRecord);
+    await saveCurrentSession();
+    chatBox.scrollTop = chatBox.scrollHeight;
   } catch (err) {
-    setMessageContent(loadingMsg, err.message, "error");
+    aiMsgEl.className = "msg error";
+    renderRichContent(aiBody, err?.message || "حدث خطأ غير متوقع.");
+    chatBox.scrollTop = chatBox.scrollHeight;
   } finally {
-    sendBtn.disabled = false;
-    explainRecentBtn.disabled = false;
+    setBusyState(false);
   }
+}
+
+// =========================================================================
+// دفتر الملاحظات والتصدير (Markdown + PDF)
+// =========================================================================
+function updateNotesBadge() {
+  notesCountBadge.textContent = String(currentNotes.length);
+  const hasNotes = currentNotes.length > 0;
+  exportMdBtn.disabled = !hasNotes;
+  exportPdfBtn.disabled = !hasNotes;
+}
+
+function renderNotesList() {
+  notesList.textContent = "";
+
+  if (currentNotes.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "notes-empty";
+    empty.innerHTML =
+      '<span class="notes-empty-icon" aria-hidden="true">📝</span>' +
+      "<p>لا توجد ملاحظات محفوظة لهذا الفيديو بعد.</p>" +
+      "<small>اضغطي «حفظ في ملخصي» أسفل أي رد أو أضيفي ملاحظتك بالأعلى.</small>";
+    notesList.appendChild(empty);
+    return;
+  }
+
+  for (const note of currentNotes) {
+    const card = document.createElement("article");
+    card.className = "note-card";
+
+    const header = document.createElement("div");
+    header.className = "note-card-header";
+
+    const tsBtn = document.createElement("button");
+    tsBtn.type = "button";
+    tsBtn.className = "ts-chip";
+    tsBtn.dataset.seconds = String(note.timestampSec || 0);
+    tsBtn.textContent = `▶ ${formatTime(note.timestampSec || 0)}`;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "note-delete-btn";
+    delBtn.title = "حذف الملاحظة";
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", async () => {
+      currentNotes = currentNotes.filter((n) => n.id !== note.id);
+      await saveCurrentNotes();
+      renderNotesList();
+    });
+
+    header.append(tsBtn, delBtn);
+
+    const body = document.createElement("div");
+    body.className = "note-body msg-body";
+    renderRichContent(body, note.text || "");
+
+    card.append(header, body);
+    notesList.appendChild(card);
+  }
+}
+
+async function handleAddCustomNote() {
+  const text = customNoteInput.value.trim();
+  if (!text) return;
+
+  const meta = await fetchActiveVideoMetaFast();
+  if (!currentVideoId && meta?.videoId) {
+    await loadVideoState(meta.videoId, meta.videoTitle || "", buildWatchUrlWithTime(meta.videoId, 0));
+  }
+  if (!currentVideoId) return;
+
+  const ts = Math.max(0, Math.floor(Number(meta?.currentTime) || 0));
+  currentNotes.push({
+    id: makeId("note"),
+    timestampSec: ts,
+    label: "ملاحظة شخصية",
+    text,
+    createdAt: Date.now(),
+  });
+  customNoteInput.value = "";
+  await saveCurrentNotes();
+  renderNotesList();
+}
+
+function exportNotesAsMarkdown() {
+  if (!currentVideoId || currentNotes.length === 0) return;
+
+  const safeTitle = currentVideoTitle || "ملخص محاضرة يوتيوب";
+  const baseUrl = buildWatchUrlWithTime(currentVideoId, 0);
+  const lines = [
+    `# ${safeTitle}`,
+    "",
+    `- رابط الفيديو: ${baseUrl}`,
+    `- عدد الملاحظات: ${currentNotes.length}`,
+    "",
+    "---",
+    "",
+  ];
+
+  for (const note of currentNotes) {
+    const tsLabel = formatTime(note.timestampSec || 0);
+    const tsUrl = buildWatchUrlWithTime(currentVideoId, note.timestampSec || 0);
+    lines.push(`## [${tsLabel}](${tsUrl})`);
+    lines.push("");
+    lines.push(note.text || "");
+    lines.push("");
+    lines.push("---");
+    lines.push("");
+  }
+
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const fileSlug = safeTitle
+    .replace(/[\\/:*?"<>|]+/g, "")
+    .trim()
+    .slice(0, 60) || "youtube-notes";
+
+  link.href = blobUrl;
+  link.download = `${fileSlug}.md`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+}
+
+async function exportNotesAsPdf() {
+  if (!currentVideoId || currentNotes.length === 0) return;
+  await saveCurrentNotes();
+  const exportUrl = chrome.runtime.getURL(
+    `export.html?v=${encodeURIComponent(currentVideoId)}`
+  );
+  await chrome.tabs.create({ url: exportUrl });
+}
+
+// =========================================================================
+// التبديل بين التبويبات وربط الأحداث
+// =========================================================================
+function switchTab(tabName) {
+  const isChat = tabName === "chat";
+  tabChatBtn.classList.toggle("active", isChat);
+  tabNotesBtn.classList.toggle("active", !isChat);
+  chatView.classList.toggle("hidden", !isChat);
+  notesView.classList.toggle("hidden", isChat);
 }
 
 function autoResizeInput() {
@@ -204,29 +1113,77 @@ function autoResizeInput() {
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, 110)}px`;
 }
 
+// تفويض نقرات التوقيتات القابلة للنقر في المحادثة والملاحظات
+function handleTimestampClick(event) {
+  const chip = event.target.closest(".ts-chip");
+  if (!chip) return;
+  const seconds = Number(chip.dataset.seconds);
+  if (Number.isFinite(seconds)) {
+    seekVideoTo(seconds);
+  }
+}
+
+chatBox.addEventListener("click", handleTimestampClick);
+notesList.addEventListener("click", handleTimestampClick);
+
+tabChatBtn.addEventListener("click", () => switchTab("chat"));
+tabNotesBtn.addEventListener("click", () => switchTab("notes"));
+
 toggleSettingsBtn.addEventListener("click", () => {
   settingsPanel.classList.toggle("hidden");
 });
 
 toggleKeyVisibilityBtn.addEventListener("click", () => {
-  const isPassword = apiKeyInput.type === "password";
-  apiKeyInput.type = isPassword ? "text" : "password";
+  apiKeyInput.type = apiKeyInput.type === "password" ? "text" : "password";
 });
 
-saveKeyBtn.addEventListener("click", async () => {
-  await chrome.storage.local.set({ geminiApiKey: apiKeyInput.value.trim() });
-  saveStatus.textContent = "تم الحفظ بنجاح";
-  setTimeout(() => {
-    saveStatus.textContent = "";
-    settingsPanel.classList.add("hidden");
-  }, 1200);
+saveKeyBtn.addEventListener("click", saveSettings);
+
+clearChatBtn.addEventListener("click", async () => {
+  sessionMessages = [];
+  if (currentVideoId) {
+    await chrome.storage.local.remove(`session_${currentVideoId}`);
+  }
+  renderChatMessages();
 });
 
 explainRecentBtn.addEventListener("click", () => {
   handleQuery({
-    userQuestion: "اشرح لي بالعربي وببساطة إيش قال المتحدث في آخر دقيقة؟",
+    mode: "explain",
+    userQuestion: "اشرح ببساطة إيش قال المتحدث في آخر دقيقة.",
+    displayQuestion: "⏸️ إيش قال توه؟ (آخر دقيقة)",
     pauseVideo: true,
     secondsBack: 60,
+  });
+});
+
+modeMapBtn.addEventListener("click", () => {
+  handleQuery({
+    mode: "map",
+    userQuestion: "أنشئ خريطة كاملة للمحاضرة بتوقيتاتها وأهم الأفكار.",
+    displayQuestion: "🗺️ خريطة المحاضرة الكاملة",
+    pauseVideo: false,
+    secondsBack: 60,
+  });
+});
+
+modeQuizBtn.addEventListener("click", () => {
+  handleQuery({
+    mode: "quiz",
+    userQuestion: "أنشئ اختباراً تفاعلياً من 3 أسئلة على آخر 5 دقائق.",
+    displayQuestion: "🧠 اختبرني (آخر 5 دقائق)",
+    pauseVideo: true,
+    secondsBack: 300,
+  });
+});
+
+modeExampleBtn.addEventListener("click", () => {
+  handleQuery({
+    mode: "example",
+    userQuestion: "اشرح الفكرة الحالية بمثال عملي واضح.",
+    displayQuestion: "💡 اشرح بمثال عملي",
+    pauseVideo: false,
+    secondsBack: 90,
   });
 });
 
@@ -236,14 +1193,15 @@ sendBtn.addEventListener("click", () => {
   questionInput.value = "";
   autoResizeInput();
   handleQuery({
+    mode: "chat",
     userQuestion: question,
+    displayQuestion: question,
     pauseVideo: false,
     secondsBack: 90,
   });
 });
 
 questionInput.addEventListener("input", autoResizeInput);
-
 questionInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -251,4 +1209,39 @@ questionInput.addEventListener("keydown", (e) => {
   }
 });
 
-loadApiKey();
+addCustomNoteBtn.addEventListener("click", handleAddCustomNote);
+exportMdBtn.addEventListener("click", exportNotesAsMarkdown);
+exportPdfBtn.addEventListener("click", exportNotesAsPdf);
+
+// مراقبة تغيير التبويب أو الرابط لتحميل جلسة الفيديو تلقائياً
+chrome.tabs.onActivated.addListener(() => {
+  syncActiveTab(false);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab.active && (changeInfo.url || changeInfo.status === "complete")) {
+    syncActiveTab(false);
+  }
+});
+
+// الاستماع لاختصار Alt+Q عندما تكون اللوحة مفتوحة بالفعل
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.action === "TRIGGER_EXPLAIN_RECENT") {
+    chrome.storage.local.remove("pendingQuickExplainAt").catch(() => {});
+    explainRecentBtn.click();
+  }
+});
+
+// التهيئة عند فتح اللوحة الجانبية
+async function init() {
+  await loadSettings();
+  await syncActiveTab(true);
+
+  const { pendingQuickExplainAt } = await chrome.storage.local.get("pendingQuickExplainAt");
+  if (pendingQuickExplainAt && Date.now() - pendingQuickExplainAt < 4000) {
+    await chrome.storage.local.remove("pendingQuickExplainAt");
+    explainRecentBtn.click();
+  }
+}
+
+init();
