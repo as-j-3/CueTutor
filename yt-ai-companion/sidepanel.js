@@ -14,7 +14,10 @@ const explainRecentBtn = document.getElementById("explainRecentBtn");
 const modeMapBtn = document.getElementById("modeMapBtn");
 const modeQuizBtn = document.getElementById("modeQuizBtn");
 const modeExampleBtn = document.getElementById("modeExampleBtn");
-const clearChatBtn = document.getElementById("clearChatBtn");
+const newChatBtn = document.getElementById("newChatBtn");
+const toggleThemeBtn = document.getElementById("toggleThemeBtn");
+const themeIconSun = document.getElementById("themeIconSun");
+const themeIconMoon = document.getElementById("themeIconMoon");
 const toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
 const settingsPanel = document.getElementById("settingsPanel");
 const apiKeyInput = document.getElementById("apiKeyInput");
@@ -27,11 +30,17 @@ const toggleKeyVisibilityBtn = document.getElementById("toggleKeyVisibilityBtn")
 const saveKeyBtn = document.getElementById("saveKeyBtn");
 const saveStatus = document.getElementById("saveStatus");
 
-// عناصر التبويبات والملاحظات
+// عناصر التبويبات والسجل والملاحظات
 const tabChatBtn = document.getElementById("tabChatBtn");
+const tabHistoryBtn = document.getElementById("tabHistoryBtn");
 const tabNotesBtn = document.getElementById("tabNotesBtn");
 const chatView = document.getElementById("chatView");
+const historyView = document.getElementById("historyView");
 const notesView = document.getElementById("notesView");
+const historyCountBadge = document.getElementById("historyCountBadge");
+const historySummaryText = document.getElementById("historySummaryText");
+const historyNewChatBtn = document.getElementById("historyNewChatBtn");
+const historyList = document.getElementById("historyList");
 const notesCountBadge = document.getElementById("notesCountBadge");
 const customNoteInput = document.getElementById("customNoteInput");
 const addCustomNoteBtn = document.getElementById("addCustomNoteBtn");
@@ -40,13 +49,15 @@ const exportPdfBtn = document.getElementById("exportPdfBtn");
 const notesList = document.getElementById("notesList");
 
 const MAX_SESSION_MESSAGES = 30;
-const MAX_STORED_SESSIONS = 25;
+const MAX_STORED_CHATS = 50;
 const CONTENT_SCRIPT_VERSION = 4;
 
 // حالة الجلسة الحالية
 let currentVideoId = null;
 let currentVideoTitle = "";
 let currentVideoUrl = "";
+let activeChatId = null;
+let allChats = []; // Array<{ id, videoId, videoTitle, videoUrl, title, messages, createdAt, updatedAt }>
 let sessionMessages = []; // Array<{ id, role, type, text, quizData, timestampSec, metaText }>
 let currentNotes = []; // Array<{ id, timestampSec, label, text, createdAt }>
 let currentSettings = {
@@ -54,6 +65,7 @@ let currentSettings = {
   explainLang: "ar",
   studyLevel: "university",
   useOwnKey: false,
+  theme: "dark",
 };
 let isBusy = false;
 
@@ -97,6 +109,37 @@ function setBusyState(busy) {
   modeExampleBtn.disabled = busy;
 }
 
+function formatChatDate(ts) {
+  if (!ts) return "";
+  try {
+    return new Date(ts).toLocaleString("ar-SA", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+// =========================================================================
+// المظهر (غامق / فاتح)
+// =========================================================================
+function applyTheme(theme) {
+  const isLight = theme === "light";
+  document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark");
+  themeIconSun.classList.toggle("hidden", !isLight);
+  themeIconMoon.classList.toggle("hidden", isLight);
+}
+
+async function toggleTheme() {
+  const nextTheme = currentSettings.theme === "light" ? "dark" : "light";
+  currentSettings.theme = nextTheme;
+  applyTheme(nextTheme);
+  await chrome.storage.local.set({ theme: nextTheme });
+}
+
 // =========================================================================
 // الإعدادات (اللغة + مستوى الشرح + وضع المفتاح الخاص الاختياري)
 // =========================================================================
@@ -136,6 +179,7 @@ async function loadSettings() {
     "explainLang",
     "studyLevel",
     "useOwnKey",
+    "theme",
   ]);
 
   currentSettings = {
@@ -143,6 +187,7 @@ async function loadSettings() {
     explainLang: stored.explainLang || "ar",
     studyLevel: stored.studyLevel || "university",
     useOwnKey: Boolean(stored.useOwnKey),
+    theme: stored.theme === "light" ? "light" : "dark",
   };
 
   apiKeyInput.value = currentSettings.geminiApiKey;
@@ -150,10 +195,12 @@ async function loadSettings() {
   studyLevelSelect.value = currentSettings.studyLevel;
   useOwnKeyToggle.checked = currentSettings.useOwnKey;
   syncOwnKeyVisibility();
+  applyTheme(currentSettings.theme);
 }
 
 async function saveSettings() {
   currentSettings = {
+    ...currentSettings,
     geminiApiKey: apiKeyInput.value.trim(),
     explainLang: explainLangSelect.value || "ar",
     studyLevel: studyLevelSelect.value || "university",
@@ -170,53 +217,181 @@ async function saveSettings() {
 }
 
 // =========================================================================
-// إدارة التخزين لكل فيديو وتنظيف الجلسات القديمة
+// إدارة سجل المحادثات المتعددة (History) والملاحظات
 // =========================================================================
-async function pruneOldSessionsIfNeeded() {
-  try {
-    const all = await chrome.storage.local.get(null);
-    const sessionEntries = Object.entries(all)
-      .filter(([key]) => key.startsWith("session_"))
-      .map(([key, value]) => ({
-        key,
-        videoId: key.slice("session_".length),
-        updatedAt: value?.updatedAt || 0,
-      }));
-
-    if (sessionEntries.length <= MAX_STORED_SESSIONS) return;
-
-    sessionEntries.sort((a, b) => a.updatedAt - b.updatedAt);
-    const toRemove = sessionEntries
-      .slice(0, sessionEntries.length - MAX_STORED_SESSIONS)
-      .map((entry) => entry.key);
-
-    if (toRemove.length > 0) {
-      await chrome.storage.local.remove(toRemove);
+async function loadAllChats() {
+  const stored = await chrome.storage.local.get(null);
+  if (Array.isArray(stored.chatHistoryList)) {
+    allChats = stored.chatHistoryList;
+  } else {
+    // ترحيل الجلسات القديمة (session_<videoId>) تلقائياً لعدم فقدان أي محادثة سابقة
+    const migrated = [];
+    for (const [key, val] of Object.entries(stored)) {
+      if (!key.startsWith("session_")) continue;
+      const vid = key.slice("session_".length);
+      const msgs = Array.isArray(val?.messages) ? val.messages : Array.isArray(val) ? val : [];
+      if (msgs.length === 0) continue;
+      const meta = stored[`meta_${vid}`] || {};
+      const firstUserMsg = msgs.find((m) => m.role === "user")?.text || "محادثة سابقة";
+      migrated.push({
+        id: makeId("chat"),
+        videoId: vid,
+        videoTitle: meta.title || "محاضرة يوتيوب",
+        videoUrl: meta.url || buildWatchUrlWithTime(vid, 0),
+        title: firstUserMsg.slice(0, 60),
+        messages: msgs.slice(-MAX_SESSION_MESSAGES),
+        createdAt: val?.updatedAt || Date.now(),
+        updatedAt: val?.updatedAt || Date.now(),
+      });
     }
-  } catch {
-    // تجاهل أخطاء التنظيف غير الحرجة
+    migrated.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    allChats = migrated.slice(0, MAX_STORED_CHATS);
+    if (allChats.length > 0) {
+      await chrome.storage.local.set({ chatHistoryList: allChats });
+    }
   }
+
+  updateHistoryBadge();
+  renderHistoryList();
 }
 
-async function saveCurrentSession() {
-  if (!currentVideoId) return;
+async function persistAllChats() {
+  allChats.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  allChats = allChats.slice(0, MAX_STORED_CHATS);
+  await chrome.storage.local.set({ chatHistoryList: allChats });
+  updateHistoryBadge();
+  renderHistoryList();
+}
+
+async function saveActiveChat(firstQuestionTitle = "") {
   const trimmed = sessionMessages.slice(-MAX_SESSION_MESSAGES);
   sessionMessages = trimmed;
 
-  await chrome.storage.local.set({
-    [`session_${currentVideoId}`]: {
-      messages: trimmed,
-      updatedAt: Date.now(),
-    },
-    [`meta_${currentVideoId}`]: {
-      videoId: currentVideoId,
-      title: currentVideoTitle || "محاضرة يوتيوب",
-      url: currentVideoUrl || buildWatchUrlWithTime(currentVideoId, 0),
-      updatedAt: Date.now(),
-    },
-  });
+  const now = Date.now();
+  let existing = activeChatId ? allChats.find((c) => c.id === activeChatId) : null;
 
-  await pruneOldSessionsIfNeeded();
+  if (!existing) {
+    activeChatId = makeId("chat");
+    const derivedTitle =
+      firstQuestionTitle ||
+      trimmed.find((m) => m.role === "user")?.text ||
+      "محادثة جديدة";
+    existing = {
+      id: activeChatId,
+      videoId: currentVideoId || "",
+      videoTitle: currentVideoTitle || "محاضرة يوتيوب",
+      videoUrl: currentVideoUrl || buildWatchUrlWithTime(currentVideoId, 0),
+      title: derivedTitle.slice(0, 65),
+      messages: trimmed,
+      createdAt: now,
+      updatedAt: now,
+    };
+    allChats.unshift(existing);
+  } else {
+    existing.messages = trimmed;
+    existing.updatedAt = now;
+    if (currentVideoId && !existing.videoId) existing.videoId = currentVideoId;
+    if (currentVideoTitle && existing.videoTitle === "محاضرة يوتيوب") {
+      existing.videoTitle = currentVideoTitle;
+    }
+  }
+
+  if (currentVideoId) {
+    await chrome.storage.local.set({
+      [`meta_${currentVideoId}`]: {
+        videoId: currentVideoId,
+        title: currentVideoTitle || "محاضرة يوتيوب",
+        url: currentVideoUrl || buildWatchUrlWithTime(currentVideoId, 0),
+        updatedAt: now,
+      },
+    });
+  }
+
+  await persistAllChats();
+}
+
+function startNewChat() {
+  activeChatId = null;
+  sessionMessages = [];
+  switchTab("chat");
+  renderChatMessages();
+  renderHistoryList();
+  questionInput.focus();
+}
+
+function openChatFromHistory(chatId) {
+  const found = allChats.find((c) => c.id === chatId);
+  if (!found) return;
+  activeChatId = found.id;
+  sessionMessages = Array.isArray(found.messages) ? [...found.messages] : [];
+  switchTab("chat");
+  renderChatMessages();
+  renderHistoryList();
+}
+
+function updateHistoryBadge() {
+  const count = allChats.length;
+  historyCountBadge.textContent = String(count);
+  historySummaryText.textContent = `إجمالي المحادثات: ${count}`;
+}
+
+function renderHistoryList() {
+  historyList.textContent = "";
+
+  if (allChats.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "notes-empty";
+    empty.innerHTML =
+      '<span class="notes-empty-icon" aria-hidden="true">💬</span>' +
+      "<p>لا توجد محادثات محفوظة بعد.</p>" +
+      "<small>ابدئي أول سؤال أو اضغطي «اشرح آخر دقيقة» ليُحفظ هنا تلقائياً.</small>";
+    historyList.appendChild(empty);
+    return;
+  }
+
+  for (const chat of allChats) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `history-card${chat.id === activeChatId ? " active" : ""}`;
+
+    const top = document.createElement("div");
+    top.className = "history-card-top";
+
+    const title = document.createElement("span");
+    title.className = "history-title";
+    title.textContent = chat.title || "محادثة";
+    top.appendChild(title);
+
+    if (chat.id === activeChatId) {
+      const pill = document.createElement("span");
+      pill.className = "history-active-pill";
+      pill.textContent = "الحالية";
+      top.appendChild(pill);
+    }
+
+    const videoLine = document.createElement("div");
+    videoLine.className = "history-video";
+    videoLine.textContent = `🎬 ${chat.videoTitle || "فيديو يوتيوب"}`;
+
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+
+    const msgCount = document.createElement("span");
+    const turns = Math.max(1, Math.ceil((chat.messages?.length || 0) / 2));
+    msgCount.textContent = `${turns} ${turns === 1 ? "سؤال" : "أسئلة"}`;
+
+    const dateSpan = document.createElement("span");
+    dateSpan.textContent = formatChatDate(chat.updatedAt || chat.createdAt);
+
+    meta.append(msgCount, dateSpan);
+    card.append(top, videoLine, meta);
+
+    card.addEventListener("click", () => {
+      openChatFromHistory(chat.id);
+    });
+
+    historyList.appendChild(card);
+  }
 }
 
 async function saveCurrentNotes() {
@@ -238,9 +413,7 @@ async function loadVideoState(videoId, tabTitle = "", tabUrl = "") {
     currentVideoId = null;
     currentVideoTitle = "";
     currentVideoUrl = "";
-    sessionMessages = [];
     currentNotes = [];
-    renderChatMessages();
     renderNotesList();
     updateNotesBadge();
     return;
@@ -250,25 +423,25 @@ async function loadVideoState(videoId, tabTitle = "", tabUrl = "") {
   currentVideoTitle = (tabTitle || "").replace(/^\(\d+\)\s*/, "").replace(/\s*-\s*YouTube$/i, "").trim();
   currentVideoUrl = tabUrl || buildWatchUrlWithTime(videoId, 0);
 
-  const keys = [`session_${videoId}`, `notes_${videoId}`, `meta_${videoId}`];
-  const stored = await chrome.storage.local.get(keys);
-
-  const rawSession = stored[`session_${videoId}`];
-  sessionMessages = Array.isArray(rawSession?.messages)
-    ? rawSession.messages
-    : Array.isArray(rawSession)
-      ? rawSession
-      : [];
-
-  currentNotes = Array.isArray(stored[`notes_${videoId}`])
-    ? stored[`notes_${videoId}`]
-    : [];
+  const stored = await chrome.storage.local.get([`notes_${videoId}`, `meta_${videoId}`]);
+  currentNotes = Array.isArray(stored[`notes_${videoId}`]) ? stored[`notes_${videoId}`] : [];
 
   if (!currentVideoTitle && stored[`meta_${videoId}`]?.title) {
     currentVideoTitle = stored[`meta_${videoId}`].title;
   }
 
+  // فتح أحدث محادثة مرتبطة بهذا الفيديو إن وجدت، وإلا بدء محادثة جديدة نظيفة
+  const latestForVideo = allChats.find((c) => c.videoId === videoId);
+  if (latestForVideo) {
+    activeChatId = latestForVideo.id;
+    sessionMessages = Array.isArray(latestForVideo.messages) ? [...latestForVideo.messages] : [];
+  } else {
+    activeChatId = null;
+    sessionMessages = [];
+  }
+
   renderChatMessages();
+  renderHistoryList();
   renderNotesList();
   updateNotesBadge();
 }
@@ -345,9 +518,16 @@ async function fetchActiveVideoContext({
     throw new Error(response.error);
   }
 
-  // مزامنة معرف الفيديو وعنوانه إذا تغير التبويب أو التنقل الداخلي (SPA)
   if (response.videoId && response.videoId !== currentVideoId) {
-    await loadVideoState(response.videoId, response.videoTitle, tab.url);
+    currentVideoId = response.videoId;
+    currentVideoTitle = response.videoTitle || currentVideoTitle;
+    currentVideoUrl = tab.url || buildWatchUrlWithTime(currentVideoId, 0);
+    const stored = await chrome.storage.local.get([`notes_${currentVideoId}`]);
+    currentNotes = Array.isArray(stored[`notes_${currentVideoId}`])
+      ? stored[`notes_${currentVideoId}`]
+      : [];
+    renderNotesList();
+    updateNotesBadge();
   } else if (response.videoTitle) {
     currentVideoTitle = response.videoTitle;
     currentVideoUrl = tab.url || buildWatchUrlWithTime(currentVideoId, 0);
@@ -469,7 +649,6 @@ function renderTextBlockLines(container, blockText) {
       continue;
     }
 
-    // عنوان (# أو ## أو ###)
     const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
     if (headingMatch) {
       flushPara();
@@ -480,7 +659,6 @@ function renderTextBlockLines(container, blockText) {
       continue;
     }
 
-    // عنصر قائمة نقطية
     const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
     if (bulletMatch) {
       flushPara();
@@ -497,7 +675,6 @@ function renderTextBlockLines(container, blockText) {
       continue;
     }
 
-    // عنصر قائمة مرقمة
     const numMatch = trimmed.match(/^(\d+)[.)]\s+(.+)$/);
     if (numMatch) {
       flushPara();
@@ -566,7 +743,6 @@ function renderQuizWidget(container, quizObj) {
   const scoreBadge = document.createElement("span");
   scoreBadge.className = "quiz-score";
 
-  let answeredCount = 0;
   let correctCount = 0;
   const totalCount = quizObj.questions.length;
   scoreBadge.textContent = `0 / ${totalCount}`;
@@ -599,7 +775,6 @@ function renderQuizWidget(container, quizObj) {
         if (btn.disabled) return;
         optionButtons.forEach((b) => (b.disabled = true));
 
-        answeredCount++;
         const isCorrect = optIndex === q.correctIndex;
         if (isCorrect) {
           correctCount++;
@@ -643,7 +818,6 @@ function renderQuizWidget(container, quizObj) {
   container.appendChild(card);
 }
 
-// تحويل بيانات الاختبار لنص Markdown نظيف عند الحفظ أو النسخ
 function quizObjectToText(quizObj) {
   if (!quizObj?.questions?.length) return "";
   const lines = [`### ${quizObj.title || "اختبار سريع"}`];
@@ -852,7 +1026,7 @@ function createLoadingMessage(labelText = "") {
 }
 
 // =========================================================================
-// تنفيذ الطلب مع البث اللحظي (Streaming) وحفظ السجل لكل فيديو
+// تنفيذ الطلب مع البث اللحظي (Streaming) وحفظ السجل
 // =========================================================================
 function buildChatHistoryForAI() {
   return sessionMessages
@@ -887,7 +1061,6 @@ async function handleQuery({
     return;
   }
 
-  // التأكد أن التبويب المعروض في الواجهة
   switchTab("chat");
   setBusyState(true);
 
@@ -899,7 +1072,6 @@ async function handleQuery({
     text: visibleQuestion,
   };
 
-  // إزالة رسالة الترحيب الافتراضية عند أول سؤال حقيقي
   if (sessionMessages.length === 0) {
     chatBox.textContent = "";
   }
@@ -1023,7 +1195,6 @@ async function handleQuery({
         });
       }
     } else {
-      // رسم نهائي مؤكد بعد اكتمال التدفق
       latestStreamText = answer;
       renderRichContent(aiBody, answer);
       aiRecord = {
@@ -1041,7 +1212,7 @@ async function handleQuery({
     }
 
     sessionMessages.push(userMsgObj, aiRecord);
-    await saveCurrentSession();
+    await saveActiveChat(visibleQuestion);
     chatBox.scrollTop = chatBox.scrollHeight;
   } catch (err) {
     aiMsgEl.className = "msg error";
@@ -1167,7 +1338,7 @@ function exportNotesAsMarkdown() {
   const fileSlug = safeTitle
     .replace(/[\\/:*?"<>|]+/g, "")
     .trim()
-    .slice(0, 60) || "youtube-notes";
+    .slice(0, 60) || "cuetutor-notes";
 
   link.href = blobUrl;
   link.download = `${fileSlug}.md`;
@@ -1191,10 +1362,16 @@ async function exportNotesAsPdf() {
 // =========================================================================
 function switchTab(tabName) {
   const isChat = tabName === "chat";
+  const isHistory = tabName === "history";
+  const isNotes = tabName === "notes";
+
   tabChatBtn.classList.toggle("active", isChat);
-  tabNotesBtn.classList.toggle("active", !isChat);
+  tabHistoryBtn.classList.toggle("active", isHistory);
+  tabNotesBtn.classList.toggle("active", isNotes);
+
   chatView.classList.toggle("hidden", !isChat);
-  notesView.classList.toggle("hidden", isChat);
+  historyView.classList.toggle("hidden", !isHistory);
+  notesView.classList.toggle("hidden", !isNotes);
 }
 
 function autoResizeInput() {
@@ -1202,7 +1379,6 @@ function autoResizeInput() {
   questionInput.style.height = `${Math.min(questionInput.scrollHeight, 110)}px`;
 }
 
-// تفويض نقرات التوقيتات القابلة للنقر في المحادثة والملاحظات
 function handleTimestampClick(event) {
   const chip = event.target.closest(".ts-chip");
   if (!chip) return;
@@ -1216,7 +1392,15 @@ chatBox.addEventListener("click", handleTimestampClick);
 notesList.addEventListener("click", handleTimestampClick);
 
 tabChatBtn.addEventListener("click", () => switchTab("chat"));
+tabHistoryBtn.addEventListener("click", () => {
+  renderHistoryList();
+  switchTab("history");
+});
 tabNotesBtn.addEventListener("click", () => switchTab("notes"));
+
+newChatBtn.addEventListener("click", startNewChat);
+historyNewChatBtn.addEventListener("click", startNewChat);
+toggleThemeBtn.addEventListener("click", toggleTheme);
 
 toggleSettingsBtn.addEventListener("click", () => {
   settingsPanel.classList.toggle("hidden");
@@ -1236,14 +1420,6 @@ useOwnKeyToggle.addEventListener("change", () => {
 });
 
 saveKeyBtn.addEventListener("click", saveSettings);
-
-clearChatBtn.addEventListener("click", async () => {
-  sessionMessages = [];
-  if (currentVideoId) {
-    await chrome.storage.local.remove(`session_${currentVideoId}`);
-  }
-  renderChatMessages();
-});
 
 explainRecentBtn.addEventListener("click", () => {
   handleQuery({
@@ -1311,7 +1487,7 @@ addCustomNoteBtn.addEventListener("click", handleAddCustomNote);
 exportMdBtn.addEventListener("click", exportNotesAsMarkdown);
 exportPdfBtn.addEventListener("click", exportNotesAsPdf);
 
-// مراقبة تغيير التبويب أو الرابط لتحميل جلسة الفيديو تلقائياً
+// مراقبة تغيير التبويب أو الرابط لتحميل حالة الفيديو تلقائياً
 chrome.tabs.onActivated.addListener(() => {
   syncActiveTab(false);
 });
@@ -1333,6 +1509,7 @@ chrome.runtime.onMessage.addListener((message) => {
 // التهيئة عند فتح اللوحة الجانبية
 async function init() {
   await loadSettings();
+  await loadAllChats();
   await syncActiveTab(true);
   refreshUsageInfo().catch(() => {});
 

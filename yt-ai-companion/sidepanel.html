@@ -3,33 +3,42 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>مساعد يوتيوب الذكي</title>
+  <title>CueTutor</title>
   <link rel="stylesheet" href="sidepanel.css" />
 </head>
 <body>
   <header class="header">
     <div class="brand">
-      <div class="brand-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="5 3 19 12 5 21 5 3"></polygon>
-        </svg>
-      </div>
+      <img src="icons/icon48.png" alt="CueTutor" class="brand-logo" />
       <div class="brand-text">
-        <h1>مساعد يوتيوب</h1>
+        <h1>CueTutor</h1>
         <span class="brand-subtitle">شرح ذكي لحظة بلحظة</span>
       </div>
     </div>
     <div class="header-actions">
-      <button id="clearChatBtn" class="icon-btn" title="مسح محادثة الفيديو" aria-label="مسح محادثة الفيديو">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="3 6 5 6 21 6"></polyline>
-          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-          <path d="M10 11v6"></path>
-          <path d="M14 11v6"></path>
-          <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+      <button id="newChatBtn" class="icon-btn" title="محادثة جديدة" aria-label="محادثة جديدة" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5v14"></path>
+          <path d="M5 12h14"></path>
         </svg>
       </button>
-      <button id="toggleSettingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات">
+      <button id="toggleThemeBtn" class="icon-btn" title="تبديل المظهر (غامق / فاتح)" aria-label="تبديل المظهر" type="button">
+        <svg id="themeIconSun" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2"></path>
+          <path d="M12 20v2"></path>
+          <path d="m4.93 4.93 1.41 1.41"></path>
+          <path d="m17.66 17.66 1.41 1.41"></path>
+          <path d="M2 12h2"></path>
+          <path d="M20 12h2"></path>
+          <path d="m6.34 17.66-1.41 1.41"></path>
+          <path d="m19.07 4.93-1.41 1.41"></path>
+        </svg>
+        <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
+      <button id="toggleSettingsBtn" class="icon-btn" title="الإعدادات" aria-label="الإعدادات" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3"></circle>
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -87,7 +96,7 @@
     </div>
 
     <div class="settings-actions">
-      <button id="saveKeyBtn" class="primary-btn">حفظ الإعدادات</button>
+      <button id="saveKeyBtn" class="primary-btn" type="button">حفظ الإعدادات</button>
       <span id="saveStatus" class="status-text"></span>
     </div>
   </section>
@@ -96,6 +105,11 @@
     <button id="tabChatBtn" class="tab-btn active" type="button">
       <span class="tab-icon" aria-hidden="true">💬</span>
       <span>المحادثة</span>
+    </button>
+    <button id="tabHistoryBtn" class="tab-btn" type="button">
+      <span class="tab-icon" aria-hidden="true">🕒</span>
+      <span>السجل</span>
+      <span id="historyCountBadge" class="badge">0</span>
     </button>
     <button id="tabNotesBtn" class="tab-btn" type="button">
       <span class="tab-icon" aria-hidden="true">📓</span>
@@ -154,6 +168,15 @@
         </button>
       </div>
     </footer>
+  </section>
+
+  <!-- عرض سجل المحادثات -->
+  <section id="historyView" class="view-container history-view hidden">
+    <div class="history-toolbar">
+      <span id="historySummaryText" class="history-summary">إجمالي المحادثات: 0</span>
+      <button id="historyNewChatBtn" class="primary-btn" type="button">+ محادثة جديدة</button>
+    </div>
+    <main id="historyList" class="history-list"></main>
   </section>
 
   <!-- عرض ملخصي والملاحظات -->
