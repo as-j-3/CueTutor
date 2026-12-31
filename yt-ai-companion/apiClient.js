@@ -179,11 +179,21 @@ export function buildProCheckoutUrl(account) {
   }
   try {
     const url = new URL(LEMON_SQUEEZY_CHECKOUT_URL.trim());
-    if (account?.userId) {
-      url.searchParams.set("checkout[custom][user_id]", account.userId);
-    }
-    if (account?.email) {
-      url.searchParams.set("checkout[email]", account.email);
+    const isPolar = url.hostname.includes("polar.sh");
+    if (isPolar) {
+      if (account?.email) {
+        url.searchParams.set("customer_email", account.email);
+      }
+      if (account?.userId) {
+        url.searchParams.set("metadata", JSON.stringify({ user_id: account.userId }));
+      }
+    } else {
+      if (account?.userId) {
+        url.searchParams.set("checkout[custom][user_id]", account.userId);
+      }
+      if (account?.email) {
+        url.searchParams.set("checkout[email]", account.email);
+      }
     }
     return url.toString();
   } catch {

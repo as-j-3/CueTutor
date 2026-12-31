@@ -1,5 +1,9 @@
 import { deriveUserId, signToken, timingSafeCompare, verifyToken } from "./auth.ts";
-import { parseLemonSqueezyWebhook, verifyLemonSqueezySignature } from "./billing.ts";
+import {
+	parseLemonSqueezyWebhook,
+	parsePolarWebhook,
+	verifyBillingWebhookSignature,
+} from "./billing.ts";
 import {
 	ensureSchema,
 	getAdminStats,
@@ -129,6 +133,70 @@ export async function handleRequest(
 		if (request.method === "GET" && path === "/v1/health") {
 			logRequest({ path, status: 200 });
 			return jsonResponse(request, { ok: true }, 200);
+		}
+
+		if (request.method === "GET" && path === "/v1/billing/success") {
+			logRequest({ path, status: 200 });
+			const html = `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CueTutor Pro — تم تفعيل الاشتراك</title>
+  <style>
+    :root { color-scheme: dark light; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      background: #0b1220;
+      color: #f8fafc;
+      padding: 24px;
+    }
+    .card {
+      max-width: 460px;
+      width: 100%;
+      background: #111827;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: 18px;
+      padding: 32px 28px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 16px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #10b981, #0d9488);
+      display: grid;
+      place-items: center;
+      font-size: 28px;
+      color: #fff;
+    }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { margin: 0 0 14px; color: #cbd5e1; line-height: 1.7; font-size: 15px; }
+    .en { direction: ltr; color: #94a3b8; font-size: 13px; border-top: 1px solid rgba(148, 163, 184, 0.2); padding-top: 14px; margin-top: 18px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">✓</div>
+    <h1>شكراً لاشتراكك في CueTutor Pro</h1>
+    <p>تم استلام دفعتك بنجاح وجارٍ تفعيل اشتراكك غير المحدود تلقائياً. يمكنك الآن إغلاق هذه الصفحة والعودة إلى يوتيوب وفتح لوحة CueTutor.</p>
+    <p class="en">Thank you for subscribing to CueTutor Pro! Your unlimited access is being activated automatically. You can close this tab and return to YouTube.</p>
+  </main>
+</body>
+</html>`;
+			return new Response(html, {
+				status: 200,
+				headers: {
+					"Content-Type": "text/html; charset=utf-8",
+					"Cache-Control": "public, max-age=300",
+				},
+			});
 		}
 
 		// ضمان وجود جداول D1 تلقائياً قبل أي عملية تعتمد على قاعدة البيانات
@@ -307,19 +375,25 @@ export async function handleRequest(
 
 		if (request.method === "POST" && path === "/v1/billing/webhook") {
 			const rawBody = await request.text();
-			const sigHeader = request.headers.get("X-Signature");
-			const validSig = await verifyLemonSqueezySignature(
+			const provider = await verifyBillingWebhookSignature(
 				rawBody,
-				sigHeader,
+				request.headers,
 				env.LEMON_SQUEEZY_WEBHOOK_SECRET,
 			);
 
-			if (!validSig) {
+			if (!provider) {
 				logRequest({ path, status: 401 });
-				return jsonResponse(request, { code: "INVALID_SIGNATURE", error: "Invalid webhook signature." }, 401);
+				return jsonResponse(
+					request,
+					{ code: "INVALID_SIGNATURE", error: "Invalid webhook signature." },
+					401,
+				);
 			}
 
-			const parsed = parseLemonSqueezyWebhook(rawBody);
+			const parsed =
+				provider === "polar"
+					? parsePolarWebhook(rawBody)
+					: parseLemonSqueezyWebhook(rawBody);
 			if (!parsed) {
 				logRequest({ path, status: 200 });
 				return jsonResponse(request, { ok: true, handled: false }, 200);

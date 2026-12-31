@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vite-plus/test";
-import { computeHmacHex } from "../src/billing.ts";
+import { computeHmacHex, computePolarSignature } from "../src/billing.ts";
 import { MODELS, sseFromText, type FetchLike } from "../src/gemini.ts";
 import { handleRequest } from "../src/index.ts";
 
@@ -583,5 +583,59 @@ describe("cuetutor-api Worker", () => {
 		};
 		expect(stats.totalUsers).toBeGreaterThanOrEqual(1);
 		expect(typeof stats.requestsTotal).toBe("number");
+	});
+
+	it("14. verifies Polar.sh Standard Webhooks signature and activates/revokes Pro", async () => {
+		const testEnv = makeTestEnv();
+		const { token, userId } = await registerUser(testEnv);
+		const webhookId = `msg_${crypto.randomUUID().slice(0, 8)}`;
+		const webhookTs = String(Math.floor(Date.now() / 1000));
+
+		const activePayload = JSON.stringify({
+			type: "subscription.active",
+			data: {
+				id: "polar_sub_1",
+				status: "active",
+				customer_id: "polar_cust_1",
+				customer: { id: "polar_cust_1", email: "polar@example.com" },
+				metadata: { user_id: userId },
+			},
+		});
+
+		const polarSig = await computePolarSignature(
+			webhookId,
+			webhookTs,
+			activePayload,
+			testEnv.LEMON_SQUEEZY_WEBHOOK_SECRET,
+		);
+
+		const { ctx, flush } = makeCtx();
+		const res = await handleRequest(
+			new Request("https://api.test/v1/billing/webhook", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"webhook-id": webhookId,
+					"webhook-timestamp": webhookTs,
+					"webhook-signature": polarSig,
+				},
+				body: activePayload,
+			}),
+			testEnv,
+			ctx,
+		);
+		await flush();
+		expect(res.status).toBe(200);
+
+		const { ctx: ctxMe, flush: flushMe } = makeCtx();
+		const meRes = await handleRequest(
+			new Request("https://api.test/v1/me", {
+				headers: { Authorization: `Bearer ${token}` },
+			}),
+			testEnv,
+			ctxMe,
+		);
+		await flushMe();
+		expect(((await meRes.json()) as { plan: string }).plan).toBe("pro");
 	});
 });
