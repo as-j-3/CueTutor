@@ -1,10 +1,17 @@
 import { readGeminiSse } from "./aiService.js";
-import { DEFAULT_API_BASE_URL } from "./config.js";
+import {
+  DEFAULT_API_BASE_URL,
+  GOOGLE_OAUTH_CLIENT_ID,
+  LEMON_SQUEEZY_CHECKOUT_URL,
+} from "./config.js";
 import { t } from "./i18n.js";
 
 export async function getApiBaseUrl() {
   const { apiBaseUrl } = await chrome.storage.local.get("apiBaseUrl");
-  const raw = typeof apiBaseUrl === "string" && apiBaseUrl.trim() ? apiBaseUrl.trim() : DEFAULT_API_BASE_URL;
+  const raw =
+    typeof apiBaseUrl === "string" && apiBaseUrl.trim()
+      ? apiBaseUrl.trim()
+      : DEFAULT_API_BASE_URL;
   return raw.replace(/\/+$/g, "");
 }
 
@@ -55,14 +62,14 @@ export async function ensureToken(force = false) {
 
   const data = await response.json();
   if (!data?.token) {
-    throw new Error("لم يتم استلام رمز الجلسة من الخادم.");
+    throw new Error("Missing session token.");
   }
 
   await chrome.storage.local.set({ authToken: data.token });
   return data.token;
 }
 
-export async function fetchUsage() {
+export async function fetchAccountStatus() {
   const baseUrl = await getApiBaseUrl();
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -78,19 +85,110 @@ export async function fetchUsage() {
     }
 
     if (response.status === 401 && attempt === 0) {
-      await chrome.storage.local.remove("authToken");
+      await chrome.storage.local.remove(["authToken", "userProfile"]);
       continue;
     }
 
     if (!response.ok) {
-      throw new Error("تعذر قراءة حالة الرصيد اليومي.");
+      throw new Error("Failed to load account status.");
     }
 
     const data = await response.json();
-    return data?.usage || null;
+    if (data?.isAuthenticated) {
+      await chrome.storage.local.set({
+        userProfile: {
+          id: data.userId,
+          email: data.email,
+          name: data.name,
+          picture: data.picture,
+          plan: data.plan,
+          subscriptionStatus: data.subscriptionStatus,
+        },
+      });
+    }
+    return data;
   }
 
   return null;
+}
+
+export async function fetchUsage() {
+  const status = await fetchAccountStatus();
+  return status?.usage || null;
+}
+
+export async function signInWithGoogle(explainLang = "ar") {
+  if (!GOOGLE_OAUTH_CLIENT_ID || !GOOGLE_OAUTH_CLIENT_ID.trim()) {
+    throw new Error(t(explainLang, "googleNotConfigured"));
+  }
+
+  const redirectUri = chrome.identity.getRedirectURL();
+  const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  authUrl.searchParams.set("client_id", GOOGLE_OAUTH_CLIENT_ID.trim());
+  authUrl.searchParams.set("response_type", "token");
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("scope", "openid email profile");
+  authUrl.searchParams.set("prompt", "select_account");
+
+  const finalUrl = await new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow(
+      { url: authUrl.toString(), interactive: true },
+      (responseUrl) => {
+        if (chrome.runtime.lastError || !responseUrl) {
+          reject(new Error(t(explainLang, "signInFailed")));
+          return;
+        }
+        resolve(responseUrl);
+      }
+    );
+  });
+
+  const hashParams = new URLSearchParams(new URL(finalUrl).hash.replace(/^#/, ""));
+  const accessToken = hashParams.get("access_token");
+  if (!accessToken) {
+    throw new Error(t(explainLang, "signInFailed"));
+  }
+
+  const baseUrl = await getApiBaseUrl();
+  const res = await fetch(`${baseUrl}/v1/auth/google`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ accessToken }),
+  });
+
+  if (!res.ok) {
+    throw new Error(t(explainLang, "signInFailed"));
+  }
+
+  const data = await res.json();
+  await chrome.storage.local.set({
+    authToken: data.token,
+    userProfile: data.user,
+  });
+
+  return data;
+}
+
+export async function signOutAccount() {
+  await chrome.storage.local.remove(["authToken", "userProfile"]);
+}
+
+export function buildProCheckoutUrl(account) {
+  if (!LEMON_SQUEEZY_CHECKOUT_URL || !LEMON_SQUEEZY_CHECKOUT_URL.trim()) {
+    return null;
+  }
+  try {
+    const url = new URL(LEMON_SQUEEZY_CHECKOUT_URL.trim());
+    if (account?.userId) {
+      url.searchParams.set("checkout[custom][user_id]", account.userId);
+    }
+    if (account?.email) {
+      url.searchParams.set("checkout[email]", account.email);
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function parseHeaderInt(headers, name) {
@@ -173,18 +271,21 @@ export async function streamViaProxy({
       throw new Error(errBody?.error || t(explainLang, "errNetwork"));
     }
 
+    const remainingHeader = response.headers.get("X-CueTutor-Remaining");
+    const isUnlimited = remainingHeader === "unlimited";
     const limit = parseHeaderInt(response.headers, "X-CueTutor-Limit");
     const remaining = parseHeaderInt(response.headers, "X-CueTutor-Remaining");
     const text = await readGeminiSse(response, onChunk);
 
     return {
-      text: text || "لم يتم استلام رد.",
-      usage:
-        limit !== null && remaining !== null
-          ? { limit, remaining }
+      text: text || "—",
+      usage: isUnlimited
+        ? { unlimited: true, limit: null, remaining: null }
+        : limit !== null && remaining !== null
+          ? { unlimited: false, limit, remaining }
           : null,
     };
   }
 
-  throw new Error("تعذر التحقق من الجلسة مع خادم CueTutor.");
+  throw new Error(t(explainLang, "errNetwork"));
 }

@@ -1,4 +1,15 @@
-import { deriveUserId, signToken, verifyToken } from "./auth.ts";
+import { deriveUserId, signToken, timingSafeCompare, verifyToken } from "./auth.ts";
+import { parseLemonSqueezyWebhook, verifyLemonSqueezySignature } from "./billing.ts";
+import {
+	ensureSchema,
+	getAdminStats,
+	getUserById,
+	isProActive,
+	recordUsageEvent,
+	updateSubscription,
+	upsertAnonymousUser,
+	upsertGoogleUser,
+} from "./db.ts";
 import {
 	AllModelsUnavailableError,
 	callGeminiWithFailover,
@@ -34,7 +45,7 @@ const defaultDeps: HandlerDeps = {
 function buildCorsHeaders(request: Request): Record<string, string> {
 	const origin = request.headers.get("Origin") || "";
 	const headers: Record<string, string> = {
-		"Access-Control-Allow-Headers": "Content-Type, Authorization",
+		"Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Key",
 		"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 		"Access-Control-Expose-Headers":
 			"X-CueTutor-Limit, X-CueTutor-Remaining, X-CueTutor-Model, X-CueTutor-Cache",
@@ -120,6 +131,9 @@ export async function handleRequest(
 			return jsonResponse(request, { ok: true }, 200);
 		}
 
+		// ضمان وجود جداول D1 تلقائياً قبل أي عملية تعتمد على قاعدة البيانات
+		await ensureSchema(env.DB);
+
 		if (request.method === "POST" && path === "/v1/auth/register") {
 			let body: unknown;
 			try {
@@ -152,11 +166,100 @@ export async function handleRequest(
 			}
 
 			const userId = await deriveUserId(installId);
-			const token = await signToken(userId, env.TOKEN_SECRET);
+			const user = await upsertAnonymousUser(env.DB, userId);
+			const token = await signToken(user.id, env.TOKEN_SECRET);
 			await incrementRegisterCount(env.CUETUTOR_KV, ip, regCount, dateKey);
 
-			logRequest({ path, status: 200, userId });
-			return jsonResponse(request, { token, userId, plan: "free" }, 200);
+			logRequest({ path, status: 200, userId: user.id });
+			return jsonResponse(request, { token, userId: user.id, plan: user.plan }, 200);
+		}
+
+		if (request.method === "POST" && path === "/v1/auth/google") {
+			let body: unknown;
+			try {
+				body = await request.json();
+			} catch {
+				logRequest({ path, status: 400 });
+				return jsonResponse(request, { error: "Invalid JSON body." }, 400);
+			}
+
+			const accessToken =
+				body && typeof body === "object" && !Array.isArray(body)
+					? (body as Record<string, unknown>).accessToken
+					: undefined;
+
+			if (typeof accessToken !== "string" || accessToken.trim().length < 10) {
+				logRequest({ path, status: 400 });
+				return jsonResponse(request, { error: "Valid Google accessToken is required." }, 400);
+			}
+
+			const googleRes = await deps.fetch(env.GOOGLE_USERINFO_URL, {
+				method: "GET",
+				headers: { Authorization: `Bearer ${accessToken.trim()}` },
+			});
+
+			if (!googleRes.ok) {
+				logRequest({ path, status: 401 });
+				return jsonResponse(
+					request,
+					{ code: "INVALID_GOOGLE_TOKEN", error: "Google token verification failed." },
+					401,
+				);
+			}
+
+			const profile = (await googleRes.json()) as {
+				sub?: string;
+				email?: string;
+				name?: string;
+				picture?: string;
+			};
+
+			if (!profile.sub || !profile.email) {
+				logRequest({ path, status: 401 });
+				return jsonResponse(
+					request,
+					{ code: "INVALID_GOOGLE_PROFILE", error: "Google account missing sub or email." },
+					401,
+				);
+			}
+
+			const user = await upsertGoogleUser(env.DB, {
+				googleSub: profile.sub,
+				email: profile.email,
+				name: profile.name || profile.email.split("@")[0] || "User",
+				picture: profile.picture || "",
+			});
+
+			const token = await signToken(user.id, env.TOKEN_SECRET);
+			const now = new Date();
+			const dateKey = getUtcDateKey(now);
+			const limit = parsePositiveInt(env.FREE_DAILY_LIMIT, 20);
+			const used = await getUsage(env.CUETUTOR_KV, user.id, dateKey);
+			const pro = isProActive(user);
+
+			logRequest({ path, status: 200, userId: user.id });
+			return jsonResponse(
+				request,
+				{
+					token,
+					user: {
+						id: user.id,
+						email: user.email,
+						name: user.name,
+						picture: user.picture,
+						plan: pro ? "pro" : "free",
+						subscriptionStatus: user.subscription_status,
+					},
+					usage: {
+						used,
+						limit: pro ? null : limit,
+						remaining: pro ? null : Math.max(0, limit - used),
+						unlimited: pro,
+						resetAt: getNextUtcMidnightIso(now),
+					},
+				},
+				200,
+			);
 		}
 
 		if (request.method === "GET" && path === "/v1/me") {
@@ -164,14 +267,19 @@ export async function handleRequest(
 			const verified = token ? await verifyToken(token, env.TOKEN_SECRET) : null;
 			if (!verified) {
 				logRequest({ path, status: 401 });
-				return jsonResponse(request, { code: "UNAUTHORIZED", error: "Invalid or missing token." }, 401);
+				return jsonResponse(
+					request,
+					{ code: "UNAUTHORIZED", error: "Invalid or missing token." },
+					401,
+				);
 			}
 
+			const user = await getUserById(env.DB, verified.sub);
+			const pro = isProActive(user);
 			const now = new Date();
 			const dateKey = getUtcDateKey(now);
 			const limit = parsePositiveInt(env.FREE_DAILY_LIMIT, 20);
 			const used = await getUsage(env.CUETUTOR_KV, verified.sub, dateKey);
-			const remaining = Math.max(0, limit - used);
 			const resetAt = getNextUtcMidnightIso(now);
 
 			logRequest({ path, status: 200, userId: verified.sub });
@@ -179,11 +287,79 @@ export async function handleRequest(
 				request,
 				{
 					userId: verified.sub,
-					plan: "free",
-					usage: { used, limit, remaining, resetAt },
+					email: user?.email ?? null,
+					name: user?.name ?? null,
+					picture: user?.picture ?? null,
+					isAuthenticated: Boolean(user?.google_sub),
+					plan: pro ? "pro" : "free",
+					subscriptionStatus: user?.subscription_status ?? "none",
+					usage: {
+						used,
+						limit: pro ? null : limit,
+						remaining: pro ? null : Math.max(0, limit - used),
+						unlimited: pro,
+						resetAt,
+					},
 				},
 				200,
 			);
+		}
+
+		if (request.method === "POST" && path === "/v1/billing/webhook") {
+			const rawBody = await request.text();
+			const sigHeader = request.headers.get("X-Signature");
+			const validSig = await verifyLemonSqueezySignature(
+				rawBody,
+				sigHeader,
+				env.LEMON_SQUEEZY_WEBHOOK_SECRET,
+			);
+
+			if (!validSig) {
+				logRequest({ path, status: 401 });
+				return jsonResponse(request, { code: "INVALID_SIGNATURE", error: "Invalid webhook signature." }, 401);
+			}
+
+			const parsed = parseLemonSqueezyWebhook(rawBody);
+			if (!parsed) {
+				logRequest({ path, status: 200 });
+				return jsonResponse(request, { ok: true, handled: false }, 200);
+			}
+
+			const updatedUser = await updateSubscription(env.DB, {
+				userId: parsed.userId,
+				email: parsed.email,
+				plan: parsed.plan,
+				subscriptionStatus: parsed.subscriptionStatus,
+				customerId: parsed.customerId,
+				subscriptionId: parsed.subscriptionId,
+				currentPeriodEnd: parsed.currentPeriodEnd,
+			});
+
+			logRequest({ path, status: 200, userId: updatedUser?.id });
+			return jsonResponse(
+				request,
+				{
+					ok: true,
+					handled: true,
+					event: parsed.eventName,
+					userId: updatedUser?.id ?? null,
+					plan: updatedUser?.plan ?? parsed.plan,
+				},
+				200,
+			);
+		}
+
+		if (request.method === "GET" && path === "/v1/admin/stats") {
+			const providedKey = request.headers.get("X-Admin-Key") || "";
+			const ok = await timingSafeCompare(providedKey, env.ADMIN_API_KEY);
+			if (!ok) {
+				logRequest({ path, status: 401 });
+				return jsonResponse(request, { code: "UNAUTHORIZED", error: "Invalid admin key." }, 401);
+			}
+
+			const stats = await getAdminStats(env.DB, getUtcDateKey());
+			logRequest({ path, status: 200 });
+			return jsonResponse(request, stats, 200);
 		}
 
 		if (request.method === "POST" && path === "/v1/chat") {
@@ -191,7 +367,11 @@ export async function handleRequest(
 			const verified = token ? await verifyToken(token, env.TOKEN_SECRET) : null;
 			if (!verified) {
 				logRequest({ path, status: 401 });
-				return jsonResponse(request, { code: "UNAUTHORIZED", error: "Invalid or missing token." }, 401);
+				return jsonResponse(
+					request,
+					{ code: "UNAUTHORIZED", error: "Invalid or missing token." },
+					401,
+				);
 			}
 
 			let rawBody: unknown;
@@ -215,13 +395,15 @@ export async function handleRequest(
 			const ipLimit = parsePositiveInt(env.IP_DAILY_LIMIT, 200);
 			const ip = getClientIp(request);
 
-			const [used, ipUsed] = await Promise.all([
+			const [userRecord, used, ipUsed] = await Promise.all([
+				getUserById(env.DB, verified.sub),
 				getUsage(env.CUETUTOR_KV, verified.sub, dateKey),
 				getIpUsage(env.CUETUTOR_KV, ip, dateKey),
 			]);
+			const pro = isProActive(userRecord);
 
 			const resetAt = getNextUtcMidnightIso(now);
-			if (used >= freeLimit) {
+			if (!pro && used >= freeLimit) {
 				logRequest({ path, status: 429, userId: verified.sub });
 				return jsonResponse(
 					request,
@@ -234,7 +416,7 @@ export async function handleRequest(
 				);
 			}
 
-			if (ipUsed >= ipLimit) {
+			if (!pro && ipUsed >= ipLimit) {
 				logRequest({ path, status: 429, userId: verified.sub });
 				return jsonResponse(
 					request,
@@ -251,7 +433,19 @@ export async function handleRequest(
 			if (mapCacheKey) {
 				const cachedText = await env.CUETUTOR_KV.get(mapCacheKey);
 				if (cachedText) {
-					const remaining = Math.max(0, freeLimit - used);
+					const remainingHeader = pro ? "unlimited" : String(Math.max(0, freeLimit - used));
+					const limitHeader = pro ? "unlimited" : String(freeLimit);
+
+					ctx.waitUntil(
+						recordUsageEvent(env.DB, {
+							userId: verified.sub,
+							mode: data.mode,
+							videoId: data.videoId,
+							model: "cache",
+							cached: true,
+						}).catch(() => {}),
+					);
+
 					logRequest({
 						path,
 						status: 200,
@@ -264,8 +458,8 @@ export async function handleRequest(
 						headers: {
 							"Content-Type": "text/event-stream; charset=utf-8",
 							"Cache-Control": "no-cache",
-							"X-CueTutor-Limit": String(freeLimit),
-							"X-CueTutor-Remaining": String(remaining),
+							"X-CueTutor-Limit": limitHeader,
+							"X-CueTutor-Remaining": remainingHeader,
 							"X-CueTutor-Model": "cache",
 							"X-CueTutor-Cache": "HIT",
 							...buildCorsHeaders(request),
@@ -304,7 +498,18 @@ export async function handleRequest(
 				incrementUsage(env.CUETUTOR_KV, verified.sub, used, dateKey),
 				incrementIpUsage(env.CUETUTOR_KV, ip, ipUsed, dateKey),
 			]);
-			const remaining = Math.max(0, freeLimit - nextUsed);
+			const limitHeader = pro ? "unlimited" : String(freeLimit);
+			const remainingHeader = pro ? "unlimited" : String(Math.max(0, freeLimit - nextUsed));
+
+			ctx.waitUntil(
+				recordUsageEvent(env.DB, {
+					userId: verified.sub,
+					mode: data.mode,
+					videoId: data.videoId,
+					model: geminiResult.model,
+					cached: false,
+				}).catch(() => {}),
+			);
 
 			let responseStream: ReadableStream<Uint8Array> | null = geminiResult.response.body;
 			if (mapCacheKey && responseStream) {
@@ -344,8 +549,8 @@ export async function handleRequest(
 				headers: {
 					"Content-Type": "text/event-stream; charset=utf-8",
 					"Cache-Control": "no-cache",
-					"X-CueTutor-Limit": String(freeLimit),
-					"X-CueTutor-Remaining": String(remaining),
+					"X-CueTutor-Limit": limitHeader,
+					"X-CueTutor-Remaining": remainingHeader,
 					"X-CueTutor-Model": geminiResult.model,
 					"X-CueTutor-Cache": "MISS",
 					...buildCorsHeaders(request),

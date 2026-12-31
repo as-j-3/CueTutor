@@ -4,7 +4,13 @@ import {
   parseTimestamp,
   tryParseQuizJson,
 } from "./aiService.js";
-import { fetchUsage, streamViaProxy } from "./apiClient.js";
+import {
+  buildProCheckoutUrl,
+  fetchAccountStatus,
+  signInWithGoogle,
+  signOutAccount,
+  streamViaProxy,
+} from "./apiClient.js";
 import {
   applyDocumentLocale,
   detectDefaultExplainLang,
@@ -38,6 +44,14 @@ const studyLevelSelect = document.getElementById("studyLevelSelect");
 const usageInfo = document.getElementById("usageInfo");
 const useOwnKeyToggle = document.getElementById("useOwnKeyToggle");
 const ownKeySection = document.getElementById("ownKeySection");
+const accountAvatar = document.getElementById("accountAvatar");
+const accountName = document.getElementById("accountName");
+const accountEmail = document.getElementById("accountEmail");
+const accountPlanPill = document.getElementById("accountPlanPill");
+const googleSignInBtn = document.getElementById("googleSignInBtn");
+const signOutBtn = document.getElementById("signOutBtn");
+const upgradeProBtn = document.getElementById("upgradeProBtn");
+const accountFeedback = document.getElementById("accountFeedback");
 const toggleKeyVisibilityBtn = document.getElementById("toggleKeyVisibilityBtn");
 const saveKeyBtn = document.getElementById("saveKeyBtn");
 const saveStatus = document.getElementById("saveStatus");
@@ -163,6 +177,7 @@ function closeHistoryDrawer() {
 }
 
 let latestUsage = null;
+let currentAccount = null;
 const tr = (key, vars) => t(currentSettings.explainLang, key, vars);
 
 function formatChatDate(ts) {
@@ -200,11 +215,49 @@ async function toggleTheme() {
 // =========================================================================
 // الإعدادات (اللغة + مستوى الشرح + وضع المفتاح الخاص الاختياري)
 // =========================================================================
+function updateAccountUI() {
+  const acc = currentAccount;
+  const isPro = acc?.plan === "pro";
+  const isAuth = Boolean(acc?.isAuthenticated && acc?.email);
+
+  accountAvatar.textContent = "";
+  if (isAuth && acc.picture) {
+    const img = document.createElement("img");
+    img.src = acc.picture;
+    img.alt = acc.name || "User";
+    accountAvatar.appendChild(img);
+  } else {
+    const initial = isAuth ? (acc.name || acc.email || "U")[0].toUpperCase() : "G";
+    accountAvatar.textContent = initial;
+  }
+
+  accountName.textContent = isAuth ? acc.name || acc.email : tr("accountGuest");
+  if (isAuth) {
+    accountEmail.textContent = acc.email;
+    accountEmail.classList.remove("hidden");
+  } else {
+    accountEmail.textContent = "";
+    accountEmail.classList.add("hidden");
+  }
+
+  accountPlanPill.textContent = isPro ? tr("planPro") : tr("planFree");
+  accountPlanPill.classList.toggle("pro", isPro);
+
+  googleSignInBtn.classList.toggle("hidden", isAuth);
+  signOutBtn.classList.toggle("hidden", !isAuth);
+  upgradeProBtn.classList.toggle("hidden", isPro);
+}
+
 function updateUsageDisplay(usage) {
   if (usage !== undefined) latestUsage = usage;
   if (currentSettings.useOwnKey) {
     usageInfo.textContent = tr("usageOwnKeyActive");
     quotaChip.textContent = "BYOK";
+    return;
+  }
+  if (latestUsage?.unlimited || currentAccount?.plan === "pro") {
+    usageInfo.textContent = tr("usageUnlimited");
+    quotaChip.textContent = "✨ Pro";
     return;
   }
   if (latestUsage && Number.isFinite(latestUsage.remaining) && Number.isFinite(latestUsage.limit)) {
@@ -226,15 +279,23 @@ function syncOwnKeyVisibility() {
 
 async function refreshUsageInfo() {
   if (currentSettings.useOwnKey) {
+    updateAccountUI();
     updateUsageDisplay(null);
     return;
   }
   try {
-    const usage = await fetchUsage();
-    updateUsageDisplay(usage);
+    const status = await fetchAccountStatus();
+    if (status) {
+      currentAccount = status;
+      updateAccountUI();
+      updateUsageDisplay(status.usage || null);
+      return;
+    }
   } catch {
-    updateUsageDisplay(null);
+    // Fallback to default free label
   }
+  updateAccountUI();
+  updateUsageDisplay(null);
 }
 
 async function loadSettings() {
@@ -1596,11 +1657,55 @@ explainLangSelect.addEventListener("change", () => {
   chrome.storage.local.set({ explainLang: currentSettings.explainLang }).catch(() => {});
   applyDocumentLocale(currentSettings.explainLang);
   updateVideoContextBar();
+  updateAccountUI();
   updateUsageDisplay();
   updateHistoryBadge();
   renderHistoryList();
   renderChatMessages();
   renderNotesList();
+});
+
+googleSignInBtn.addEventListener("click", async () => {
+  accountFeedback.classList.add("hidden");
+  googleSignInBtn.disabled = true;
+  try {
+    const res = await signInWithGoogle(currentSettings.explainLang);
+    currentAccount = {
+      userId: res.user.id,
+      email: res.user.email,
+      name: res.user.name,
+      picture: res.user.picture,
+      isAuthenticated: true,
+      plan: res.user.plan,
+      subscriptionStatus: res.user.subscriptionStatus,
+    };
+    updateAccountUI();
+    updateUsageDisplay(res.usage || null);
+  } catch (err) {
+    accountFeedback.textContent = err?.message || tr("signInFailed");
+    accountFeedback.classList.remove("hidden");
+  } finally {
+    googleSignInBtn.disabled = false;
+  }
+});
+
+signOutBtn.addEventListener("click", async () => {
+  accountFeedback.classList.add("hidden");
+  await signOutAccount();
+  currentAccount = null;
+  latestUsage = null;
+  await refreshUsageInfo();
+});
+
+upgradeProBtn.addEventListener("click", async () => {
+  accountFeedback.classList.add("hidden");
+  const url = buildProCheckoutUrl(currentAccount);
+  if (!url) {
+    accountFeedback.textContent = tr("checkoutNotConfigured");
+    accountFeedback.classList.remove("hidden");
+    return;
+  }
+  await chrome.tabs.create({ url });
 });
 
 studyLevelSelect.addEventListener("change", () => {

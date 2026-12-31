@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vite-plus/test";
+import { computeHmacHex } from "../src/billing.ts";
 import { MODELS, sseFromText, type FetchLike } from "../src/gemini.ts";
 import { handleRequest } from "../src/index.ts";
 
@@ -8,9 +9,12 @@ function makeTestEnv(): Env {
 		...env,
 		GEMINI_API_KEY: "test-key",
 		TOKEN_SECRET: "test-secret-0123456789",
+		LEMON_SQUEEZY_WEBHOOK_SECRET: "ls-webhook-secret-9876",
+		ADMIN_API_KEY: "admin-secret-key-xyz",
 		FREE_DAILY_LIMIT: "2",
 		IP_DAILY_LIMIT: "100",
 		GEMINI_API_BASE: "https://gemini.test/v1beta",
+		GOOGLE_USERINFO_URL: "https://google.test/userinfo",
 	};
 }
 
@@ -390,5 +394,194 @@ describe("cuetutor-api Worker", () => {
 			"chrome-extension://abcdefghijklmnop",
 		);
 		expect(res.headers.get("Access-Control-Expose-Headers")).toContain("X-CueTutor-Remaining");
+	});
+
+	it("11. signs in with Google, persists user in D1, and returns profile on /v1/me", async () => {
+		const testEnv = makeTestEnv();
+		const uniqueSub = `sub_${crypto.randomUUID().slice(0, 8)}`;
+		const uniqueEmail = `${uniqueSub}@example.com`;
+
+		const fakeFetch: FetchLike = async (url) => {
+			if (url === testEnv.GOOGLE_USERINFO_URL) {
+				return new Response(
+					JSON.stringify({
+						sub: uniqueSub,
+						email: uniqueEmail,
+						name: "Asma Student",
+						picture: "https://example.com/avatar.png",
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response("Not found", { status: 404 });
+		};
+
+		const { ctx, flush } = makeCtx();
+		const authRes = await handleRequest(
+			new Request("https://api.test/v1/auth/google", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ accessToken: "valid-google-access-token-12345" }),
+			}),
+			testEnv,
+			ctx,
+			{ fetch: fakeFetch },
+		);
+		await flush();
+
+		expect(authRes.status).toBe(200);
+		const authBody = (await authRes.json()) as {
+			token: string;
+			user: { id: string; email: string; name: string; plan: string };
+		};
+		expect(authBody.user.id).toBe(`g_${uniqueSub}`);
+		expect(authBody.user.email).toBe(uniqueEmail);
+		expect(authBody.user.plan).toBe("free");
+
+		const { ctx: ctx2, flush: flush2 } = makeCtx();
+		const meRes = await handleRequest(
+			new Request("https://api.test/v1/me", {
+				headers: { Authorization: `Bearer ${authBody.token}` },
+			}),
+			testEnv,
+			ctx2,
+		);
+		await flush2();
+
+		expect(meRes.status).toBe(200);
+		const meBody = (await meRes.json()) as {
+			email: string;
+			isAuthenticated: boolean;
+			plan: string;
+		};
+		expect(meBody.email).toBe(uniqueEmail);
+		expect(meBody.isAuthenticated).toBe(true);
+		expect(meBody.plan).toBe("free");
+	});
+
+	it("12. verifies Lemon Squeezy webhook HMAC, upgrades user to unlimited Pro, and downgrades on expiry", async () => {
+		const testEnv = makeTestEnv();
+		const { token, userId } = await registerUser(testEnv);
+
+		// Reject tampered webhook signature
+		const badWebhookPayload = JSON.stringify({
+			meta: { event_name: "subscription_created", custom_data: { user_id: userId } },
+			data: { id: "sub_999", attributes: { status: "active", user_email: "pro@example.com" } },
+		});
+		const { ctx: ctxBad, flush: flushBad } = makeCtx();
+		const badRes = await handleRequest(
+			new Request("https://api.test/v1/billing/webhook", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-Signature": "deadbeef" },
+				body: badWebhookPayload,
+			}),
+			testEnv,
+			ctxBad,
+		);
+		await flushBad();
+		expect(badRes.status).toBe(401);
+
+		// Valid subscription_created webhook -> upgrades to Pro
+		const validSig = await computeHmacHex(badWebhookPayload, testEnv.LEMON_SQUEEZY_WEBHOOK_SECRET);
+		const { ctx: ctxOk, flush: flushOk } = makeCtx();
+		const okRes = await handleRequest(
+			new Request("https://api.test/v1/billing/webhook", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-Signature": validSig },
+				body: badWebhookPayload,
+			}),
+			testEnv,
+			ctxOk,
+		);
+		await flushOk();
+		expect(okRes.status).toBe(200);
+
+		// Pro user bypasses free limit (can make 3+ requests even when FREE_DAILY_LIMIT=2)
+		const fakeFetch: FetchLike = async () => makeSseResponse("pro answer");
+		for (let i = 0; i < 3; i++) {
+			const { ctx, flush } = makeCtx();
+			const chatRes = await handleRequest(
+				new Request("https://api.test/v1/chat", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({ mode: "explain", contextText: "pro lecture" }),
+				}),
+				testEnv,
+				ctx,
+				{ fetch: fakeFetch },
+			);
+			await chatRes.text();
+			await flush();
+			expect(chatRes.status).toBe(200);
+			expect(chatRes.headers.get("X-CueTutor-Remaining")).toBe("unlimited");
+		}
+
+		// subscription_expired webhook -> downgrades back to Free
+		const expirePayload = JSON.stringify({
+			meta: { event_name: "subscription_expired", custom_data: { user_id: userId } },
+			data: { id: "sub_999", attributes: { status: "expired" } },
+		});
+		const expireSig = await computeHmacHex(expirePayload, testEnv.LEMON_SQUEEZY_WEBHOOK_SECRET);
+		const { ctx: ctxExp, flush: flushExp } = makeCtx();
+		const expRes = await handleRequest(
+			new Request("https://api.test/v1/billing/webhook", {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-Signature": expireSig },
+				body: expirePayload,
+			}),
+			testEnv,
+			ctxExp,
+		);
+		await flushExp();
+		expect(expRes.status).toBe(200);
+
+		const { ctx: ctxMe, flush: flushMe } = makeCtx();
+		const meAfter = await handleRequest(
+			new Request("https://api.test/v1/me", {
+				headers: { Authorization: `Bearer ${token}` },
+			}),
+			testEnv,
+			ctxMe,
+		);
+		await flushMe();
+		const meData = (await meAfter.json()) as { plan: string; subscriptionStatus: string };
+		expect(meData.plan).toBe("free");
+		expect(meData.subscriptionStatus).toBe("expired");
+	});
+
+	it("13. protects /v1/admin/stats with X-Admin-Key and returns permanent D1 counts", async () => {
+		const testEnv = makeTestEnv();
+
+		const { ctx: ctxUnauth, flush: flushUnauth } = makeCtx();
+		const unauth = await handleRequest(
+			new Request("https://api.test/v1/admin/stats"),
+			testEnv,
+			ctxUnauth,
+		);
+		await flushUnauth();
+		expect(unauth.status).toBe(401);
+
+		const { ctx, flush } = makeCtx();
+		const statsRes = await handleRequest(
+			new Request("https://api.test/v1/admin/stats", {
+				headers: { "X-Admin-Key": testEnv.ADMIN_API_KEY },
+			}),
+			testEnv,
+			ctx,
+		);
+		await flush();
+		expect(statsRes.status).toBe(200);
+		const stats = (await statsRes.json()) as {
+			totalUsers: number;
+			googleUsers: number;
+			proUsers: number;
+			requestsToday: number;
+			requestsTotal: number;
+		};
+		expect(stats.totalUsers).toBeGreaterThanOrEqual(1);
+		expect(typeof stats.requestsTotal).toBe("number");
 	});
 });

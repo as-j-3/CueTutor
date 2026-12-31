@@ -73,7 +73,9 @@ yt-ai-companion/
 CueTutor includes a Cloudflare Worker proxy (`cuetutor-api/`) so end users can start studying immediately without entering a Gemini API key:
 
 - **Architecture**: `Chrome Extension → Cloudflare Worker (cuetutor-api) → Gemini / Gemma SSE Streaming API`
-- **Authentication**: Anonymous installation ID (`POST /v1/auth/register`) signed with HMAC-SHA256 (`TOKEN_SECRET`), returning a 30-day Bearer token.
+- **Authentication**: Supports zero-friction anonymous installation tokens (`POST /v1/auth/register`) and **Google Sign-In** (`POST /v1/auth/google`), signed with HMAC-SHA256 (`TOKEN_SECRET`).
+- **Permanent D1 Database (`DB`)**: Stores persistent user profiles, Google links, subscription status (`free` / `pro`), and `usage_events`, with an admin analytics endpoint (`GET /v1/admin/stats` protected by `X-Admin-Key`).
+- **Subscriptions & Webhooks**: Built-in Lemon Squeezy webhook handler (`POST /v1/billing/webhook`) with constant-time HMAC-SHA256 verification (`X-Signature`) that activates unlimited Pro access automatically on purchase and downgrades on expiry.
 - **KV Storage (`CUETUTOR_KV`)**: Tracks per-user and per-IP daily quotas (default: 20 free requests/day) and caches full lecture maps (`mode: "map"`) for 7 days so repeated requests return instantly without consuming quota or upstream tokens.
 - **Optional BYOK**: Users who prefer using their own Gemini API key can toggle **«استخدام مفتاحي الخاص (متقدم)»** in the extension settings at any time.
 

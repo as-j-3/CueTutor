@@ -51,6 +51,15 @@ export async function deriveUserId(installId: string): Promise<string> {
 	return `u_${hex.slice(0, 32)}`;
 }
 
+export async function timingSafeCompare(provided: string, expected: string): Promise<boolean> {
+	if (!provided || !expected) return false;
+	const [providedHash, expectedHash] = await Promise.all([
+		crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+		crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+	]);
+	return crypto.subtle.timingSafeEqual(providedHash, expectedHash);
+}
+
 export async function signToken(sub: string, secret: string): Promise<string> {
 	const iat = Math.floor(Date.now() / 1000);
 	const payload: TokenPayload = {

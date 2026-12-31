@@ -15,11 +15,15 @@ export default defineConfig({
 		},
 		env: {
 			CUETUTOR_KV: bindings.kv({ id: "ff4bc63048e14cac9c96b1c002e0e401" }),
+			DB: bindings.d1({ name: "cuetutor-db" }),
 			GEMINI_API_KEY: bindings.secret(),
 			TOKEN_SECRET: bindings.secret(),
+			LEMON_SQUEEZY_WEBHOOK_SECRET: bindings.secret(),
+			ADMIN_API_KEY: bindings.secret(),
 			FREE_DAILY_LIMIT: bindings.text<string>("20"),
 			IP_DAILY_LIMIT: bindings.text<string>("200"),
 			GEMINI_API_BASE: bindings.text<string>("https://generativelanguage.googleapis.com/v1beta"),
+			GOOGLE_USERINFO_URL: bindings.text<string>("https://www.googleapis.com/oauth2/v3/userinfo"),
 		},
 	},
 });
